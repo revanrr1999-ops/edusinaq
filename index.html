@@ -6,6 +6,7 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -31,7 +32,7 @@ body{background:#f3f4f6;font-family:Inter,sans-serif;color:#111827}.fade-in{anim
 <button class="w-full py-3 rounded-xl bg-slate-900 text-white font-bold text-sm">Sistemə daxil ol</button>
 <div class="p-3 rounded-2xl bg-slate-50 border text-xs text-slate-600">İlk dəfə istifadə edirsiniz? Qeydiyyatdan keçin. Demo girişləri Firebase aktiv olduqda istifadə olunmur.</div></form>
 <form id="register-form" onsubmit="handleRegister(event)" class="hidden px-6 pb-6 space-y-3.5">
-<div><label class="block text-xs font-bold mb-1">Ad və soyad</label><input id="reg-name" required placeholder="Əli Məmmədov" class="input"></div>
+<div><label class="block text-xs font-bold mb-1">Ad və soyad</label><input id="reg-name" required placeholder="Revan Rzazade" class="input"></div>
 <div><label class="block text-xs font-bold mb-1">Sinif</label><input id="reg-grade" required placeholder="9-A / Müəllim" class="input"></div>
 <div><label class="block text-xs font-bold mb-1">E-poçt</label><input id="reg-email" type="email" required class="input"></div>
 <div><label class="block text-xs font-bold mb-1">Şifrə (ən azı 6 simvol)</label><input id="reg-password" type="password" minlength="6" required class="input"></div>
@@ -49,7 +50,7 @@ body{background:#f3f4f6;font-family:Inter,sans-serif;color:#111827}.fade-in{anim
 <div class="mb-4"><div class="flex flex-wrap gap-2 items-center text-xs font-semibold mb-3"><span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-green-600 inline-block"></span>Cavablandırılıb</span><span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-red-600 inline-block"></span>Boş</span><span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-yellow-400 inline-block"></span>Hazırkı sual</span></div><div id="exam-nav" class="flex flex-wrap gap-2 mb-5"></div></div><div id="exam-question" class="min-h-48"></div><div class="flex justify-between"><button onclick="exitExam()" class="btn soft">Çıx</button><button onclick="submitExam()" class="btn green">Sınağı bitir</button></div></div></div>
 <script>
 const firebaseConfig={apiKey:"AIzaSyDtRw-UKxpKCTtDyTRdGj7hSQ2MjeHZgzo",authDomain:"edusinaq-dfaf7.firebaseapp.com",projectId:"edusinaq-dfaf7",storageBucket:"edusinaq-dfaf7.firebasestorage.app",messagingSenderId:"956444532934",appId:"1:956444532934:web:c5ed3ef7d468c23ae9b7c7",measurementId:"G-CTNMKDEBNH"};
-firebase.initializeApp(firebaseConfig);const auth=firebase.auth(),db=firebase.firestore();
+firebase.initializeApp(firebaseConfig);const auth=firebase.auth(),db=firebase.firestore(),storage=firebase.storag e();
 // İstifadəçi sessiyasını brauzer bağlandıqdan sonra da yadda saxla.
 const authReady=auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
 let me=null,profile=null,lessons=[],exams=[],results=[],tab='lessons',questions=[],examAnswers={},examPos=0,examSeconds=0,examTimer=null,examDoc=null,examSubmitting=false,lessonListener=null,examListener=null,resultListener=null;
