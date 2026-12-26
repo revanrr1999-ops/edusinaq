@@ -1,3 +1,4 @@
+<!DOCTYPE html>
 <html lang="az">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -78,6 +79,4 @@ function beginExam(id){examDoc=exams.find(x=>x.id===id);if(!examDoc)return;quest
 function renderQuestion(){let q=questions[examPos];$('exam-question').innerHTML=`<div class="text-xs text-slate-500 mb-2">Sual ${examPos+1} / ${questions.length}</div><h3 class="text-lg font-bold mb-5">${esc(q.text)}</h3><div class="space-y-3">${q.options.map((o,i)=>`<button onclick="chooseAnswer(${i})" class="w-full text-left p-4 rounded-xl border-2 ${examAnswers[examPos]===i?'border-quizYellow bg-yellow-50':'border-slate-200 hover:bg-slate-50'}"><b class="mr-2">${'ABCDE'[i]}.</b>${esc(o)}</button>`).join('')}</div>`;$('exam-nav').innerHTML=questions.map((q,i)=>`<button onclick="goQuestion(${i})" aria-label="${i+1}-ci sual" class="w-10 h-10 rounded-lg border-2 font-bold shadow-sm ${i===examPos?'border-yellow-600 bg-yellow-400 text-slate-900':examAnswers[i]!==undefined?'border-green-700 bg-green-600 text-white':'border-red-600 bg-red-600 text-white'}">${i+1}</button>`).join('')}
 function chooseAnswer(i){examAnswers[examPos]=i;renderQuestion()}function goQuestion(i){examPos=i;renderQuestion()}
 function exitExam(){if(confirm('Sınaqdan çıxmaq istəyirsiniz? Cavablar göndərilməyəcək.')){clearInterval(examTimer);$('exam-screen').classList.add('hidden');$('exam-screen').classList.remove('flex');$('dashboard-wrapper').classList.remove('hidden')}}
-async function submitExam(){if(examSubmitting)return;examSubmitting=true;clearInterval(examTimer);let correct=questions.reduce((n,q,i)=>n+(examAnswers[i]===Number(q.correct)?1:0),0),total=questions.length,percent=total?Math.round(correct/total*100):0;try{await db.collection('results').add({studentId:me.uid,studentName:profile.name,studentGrade:profile.grade,examId:examDoc.id,examTitle:examDoc.title,correct,total,percent,answers:examAnswers,dateText:new Date().toLocaleString('az-AZ'),createdAt:firebase.firestore.FieldValue.serverTimestamp()});alert(`Sınaq tamamlandı!\nDüzgün: ${correct}/${total}\nNəticə: ${percent}%`)}catch(e){toast(friendly(e))}finally{$('exam-screen').classList.add('hidden');$('exam-screen').classList.remove('flex');$('dashboard-wrapper').classList.remove('hidden');tab='results';renderTabs();renderPanel()}}
-</script>
-</body></html>
+async function submitExam(){if(examSubmitting)return;examSubmitting=true;clearInterval(examTimer);let correct=questions.reduce((n,q,i)=>n+(examAnswers
