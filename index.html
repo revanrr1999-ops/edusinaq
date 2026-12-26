@@ -72,6 +72,19 @@ function renderPanel(){if(!profile||!$('dashboard-wrapper'))return;let p=$('dash
 else if(tab==='exams'){p.innerHTML=(profile.role==='teacher'?examForm():'')+`<h3 class="font-extrabold mb-3">Sınaqlar</h3><div class="grid sm:grid-cols-2 gap-4">${exams.map(x=>`<article class="card"><div class="text-xs text-slate-500">${x.duration} dəqiqə • ${x.questions?.length||0} sual</div><h3 class="font-extrabold mt-2">${esc(x.title)}</h3><p class="text-sm text-slate-600 mt-2">${esc(x.grade||'Bütün şagirdlər')}</p>${profile.role==='student'?`<button onclick="beginExam('${x.id}')" class="btn green mt-4">Sınağa başla</button>`:`<div class="flex flex-wrap gap-2 mt-4"><button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button><button onclick="deleteDoc('exams','${x.id}')" class="btn soft">Sınağı sil</button></div>`}</article>`).join('')||empty('Hələ sınaq yaradılmayıb.')}</div>`}
 else {let visibleResults=results.filter(r=>profile.role==='teacher'||r.studentId===me.uid);let ranked=[...visibleResults].sort((a,b)=>(Number(b.percent)||0)-(Number(a.percent)||0));p.innerHTML=`${profile.role==='teacher'?`<div class="card mb-5 overflow-x-auto"><h2 class="text-lg font-extrabold mb-1">🏆 Şagirdlərin nəticə sıralaması</h2><p class="text-xs text-slate-500 mb-4">Faizə görə yüksəkdən aşağı sıralanıb</p><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">№</th><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Bal</th><th class="p-3">Faiz</th></tr></thead><tbody>${ranked.map((r,i)=>`<tr class="border-t"><td class="p-3 font-bold">${i+1}</td><td class="p-3">${esc(r.studentName)}</td><td class="p-3">${esc(r.examTitle)}</td><td class="p-3">${r.correct}/${r.total}</td><td class="p-3 font-extrabold text-green-700">${r.percent}%</td></tr>`).join('')||`<tr><td class="p-4" colspan="5">Nəticə yoxdur.</td></tr>`}</tbody></table></div>`:''}<div class="card overflow-x-auto"><h2 class="text-lg font-extrabold mb-4">${profile.role==='teacher'?'Bütün Sınaq Nəticələri':'Mənim Nəticələrim'}</h2><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Doğru / Ümumi</th><th class="p-3">Faiz</th><th class="p-3">Tarix</th></tr></thead><tbody>${visibleResults.map(r=>`<tr class="border-t"><td class="p-3">${esc(r.studentName)}</td><td class="p-3">${esc(r.examTitle)}</td><td class="p-3">${r.correct} / ${r.total}</td><td class="p-3 font-bold">${r.percent}%</td><td class="p-3">${r.dateText||''}</td></tr>`).join('')||`<tr><td class="p-4" colspan="5">Nəticə yoxdur.</td></tr>`}</tbody></table></div>`}}
 function empty(s){return `<div class="card text-sm text-slate-500">${s}</div>`}
+function previewLessonImages(){
+ const files=document.getElementById('lesson-images').files;
+ const preview=document.getElementById('lesson-image-preview');
+ preview.innerHTML='';
+
+ Array.from(files).slice(0,10).forEach(file=>{
+  if(!file.type.startsWith('image/')) return;
+  const img=document.createElement('img');
+  img.src=URL.createObjectURL(file);
+  img.className='w-full h-32 object-cover rounded-lg';
+  preview.appendChild(img);
+ });
+}
 function lessonForm(){return function
 <div class="card mb-6">
 <h2 class="font-extrabold mb-4">Yeni dərs materialı əlavə et</h2>
