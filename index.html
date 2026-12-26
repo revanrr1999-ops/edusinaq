@@ -17,6 +17,7 @@ body{background:#f3f4f6;font-family:Inter,sans-serif;color:#111827}.fade-in{anim
 @keyframes fadeIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
 .input{width:100%;padding:.65rem 1rem;border:1px solid #e2e8f0;border-radius:.75rem;font-size:.875rem;outline:none}.input:focus{border-color:#3b82f6;box-shadow:0 0 0 2px #dbeafe}
 .btn{padding:.65rem 1.2rem;border-radius:999px;font-size:.875rem;font-weight:700}.green{background:#199f51;color:white}.dark{background:#0f172a;color:white}.soft{background:#f1f5f9;color:#334155}.card{background:white;border:1px solid #e2e8f0;border-radius:1.5rem;padding:1.25rem}
+.result-overlay{position:fixed;inset:0;z-index:100;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(15,23,42,.72);backdrop-filter:blur(5px)}.result-overlay.show{display:flex}.result-modal{width:100%;max-width:390px;background:white;border-radius:28px;padding:28px 22px;text-align:center;box-shadow:0 25px 70px #0005;animation:popIn .25s ease-out}@keyframes popIn{from{opacity:0;transform:scale(.9) translateY(12px)}to{opacity:1;transform:scale(1) translateY(0)}}.result-ring{width:116px;height:116px;margin:18px auto;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#16a34a var(--score),#e2e8f0 0);position:relative}.result-ring:before{content:'';position:absolute;inset:9px;background:white;border-radius:50%}.result-ring strong{position:relative;font-size:25px;color:#0f172a}.result-stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:15px;padding:12px}
 </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -46,6 +47,22 @@ body{background:#f3f4f6;font-family:Inter,sans-serif;color:#111827}.fade-in{anim
 <div id="exam-screen" class="hidden flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6">
 <div class="bg-white rounded-3xl border p-5 sm:p-6 shadow-sm"><div class="flex justify-between gap-3 items-center mb-4"><h2 id="exam-title" class="text-lg font-extrabold"></h2><div id="exam-timer" class="font-bold text-red-600 tabular-nums"></div></div>
 <div class="mb-4"><div class="flex flex-wrap gap-2 items-center text-xs font-semibold mb-3"><span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-green-600 inline-block"></span>Cavablandırılıb</span><span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-red-600 inline-block"></span>Boş</span><span class="inline-flex items-center gap-1"><span class="w-3 h-3 rounded bg-yellow-400 inline-block"></span>Hazırkı sual</span></div><div id="exam-nav" class="flex flex-wrap gap-2 mb-5"></div></div><div id="exam-question" class="min-h-48"></div><div class="flex justify-between"><button onclick="exitExam()" class="btn soft">Çıx</button><button onclick="submitExam()" class="btn green">Sınağı bitir</button></div></div></div>
+<div id="result-modal" class="result-overlay" role="dialog" aria-modal="true" aria-labelledby="result-modal-title">
+ <div class="result-modal">
+  <div class="text-4xl">🏆</div>
+  <h2 id="result-modal-title" class="text-2xl font-extrabold mt-2">Sınaq tamamlandı!</h2>
+  <p id="result-modal-subtitle" class="text-sm text-slate-500 mt-1">Nəticən hazırdır.</p>
+  <div id="result-modal-ring" class="result-ring" style="--score:0%"><strong id="result-modal-percent">0%</strong></div>
+  <div class="grid grid-cols-2 gap-3 text-left">
+   <div class="result-stat"><div class="text-xs text-slate-500">Düzgün cavab</div><div id="result-modal-correct" class="text-lg font-extrabold mt-1">0/0</div></div>
+   <div class="result-stat"><div class="text-xs text-slate-500">Qazanılan bal</div><div id="result-modal-points" class="text-lg font-extrabold mt-1">0/0</div></div>
+  </div>
+  <div class="mt-5 grid gap-2">
+   <button onclick="goToMyResults()" class="btn green w-full">Nəticələrimə bax</button>
+   <button onclick="closeResultModal()" class="btn soft w-full">Sınaqlara qayıt</button>
+  </div>
+ </div>
+</div>
 <script>
 const firebaseConfig={apiKey:"AIzaSyDtRw-UKxpKCTtDyTRdGj7hSQ2MjeHZgzo",authDomain:"edusinaq-dfaf7.firebaseapp.com",projectId:"edusinaq-dfaf7",storageBucket:"edusinaq-dfaf7.firebasestorage.app",messagingSenderId:"956444532934",appId:"1:956444532934:web:c5ed3ef7d468c23ae9b7c7",measurementId:"G-CTNMKDEBNH"};
 firebase.initializeApp(firebaseConfig);const auth=firebase.auth(),db=firebase.firestore();
@@ -82,14 +99,56 @@ async function addLesson(e){e.preventDefault();try{await db.collection('lessons'
 async function addExam(e){e.preventDefault();const qs=collectQuestions();if(!validateQuestions(qs))return;try{await db.collection('exams').add({title:$('exam-new-title').value.trim(),grade:$('exam-new-grade').value.trim(),duration:Number($('exam-new-duration').value),questions:qs,teacherId:me.uid,teacherName:profile.name,createdAt:firebase.firestore.FieldValue.serverTimestamp()});e.target.reset();$('builder').innerHTML='';toast('Sınaq yaradıldı')}catch(err){toast(friendly(err))}}
 async function deleteDoc(col,id){if(!confirm('Silmək istədiyinizə əminsiniz?'))return;try{await db.collection(col).doc(id).delete();toast('Silindi')}catch(e){toast(friendly(e))}}
 function beginExam(id){examDoc=exams.find(x=>x.id===id);if(!examDoc)return;questions=examDoc.questions||[];if(!questions.length){toast('Bu sınaqda sual yoxdur.');return}examAnswers={};examPos=0;examSeconds=(Number(examDoc.duration)||15)*60;examSubmitting=false;$('dashboard-wrapper').classList.add('hidden');$('exam-screen').classList.remove('hidden');$('exam-screen').classList.add('flex');$('exam-title').textContent=examDoc.title;$('exam-timer').textContent='';renderQuestion();examTimer=setInterval(()=>{examSeconds--;let m=Math.floor(examSeconds/60),s=examSeconds%60;$('exam-timer').textContent=`${m}:${String(s).padStart(2,'0')}`;if(examSeconds<=0)submitExam()},1000)}
-function renderQuestion(){let q=questions[examPos];$('exam-question').innerHTML=`<div class="flex justify-between gap-3 text-xs text-slate-500 mb-2"><span>Sual ${examPos+1} / ${questions.length}</span><span class="font-bold text-blue-700">${Number(q.points)||1} bal</span></div><h3 class="text-lg font-bold mb-5">${esc(q.text)}</h3><div class="space-y-3">${(q.options||[]).map((o,i)=>`<button onclick="chooseAnswer(${i})" class="w-full text-left p-4 rounded-xl border-2 ${examAnswers[examPos]===i?'border-quizYellow bg-yellow-50':'border-slate-200 hover:bg-slate-50'}"><b class="mr-2">${'ABCDE'[i]}.</b>${esc(o)}</button>`).join('')}</div>`;$('exam-nav').innerHTML=questions.map((q,i)=>`<button onclick="goQuestion(${i})" aria-label="${i+1}-ci sual" class="w-10 h-10 rounded-lg border-2 font-bold shadow-sm ${i===examPos?'border-yellow-600 bg-yellow-400 text-slate-900':examAnswers[i]!==undefined?'border-green-700 bg-green-600 text-white':'border-red-600 bg-red-600 text-white'}">${i+1}</button>`).join('')}
-function chooseAnswer(i){examAnswers[examPos]=i;renderQuestion()}function goQuestion(i){examPos=i;renderQuestion()}
+function renderQuestion(){let q=questions[examPos];$('exam-question').innerHTML=`<div class="flex justify-between gap-3 text-xs text-slate-500 mb-2"><span>Sual ${examPos+1} / ${questions.length}</span><span class="font-bold text-blue-700">${Number(q.points)||1} bal</span></div><h3 class="text-lg font-bold mb-5">${esc(q.text)}</h3><div class="space-y-3">${(q.options||[]).map((o,i)=>`<button onclick="chooseAnswer(${i})" class="w-full text-left p-4 rounded-xl border-2 ${examAnswers[examPos]===i?'border-quizYellow bg-yellow-50':'border-slate-200 hover:bg-slate-50'}"><b class="mr-2">${'ABCDE'[i]}.</b>${esc(o)}</button>`).join('')}</div>`;$('exam-nav').innerHTML=questions.map((q,i)=>`<button onclick="goQuestion(${i})" aria-label="${i+1}-ci sual" class="w-10 h-10 rounded-lg border-2 font-bold shadow-sm ${i===examPos?'border-yellow-600 bg-yellow-400 text-slate-900':examAnswers[i]!==undefined?'border-green-700 bg-green-600 text-white':'border-red-600 bg-red-600 text-white'}">${i+1}</button>`).join('')}function chooseAnswer(i){examAnswers[examPos]=i;renderQuestion()}function goQuestion(i){examPos=i;renderQuestion()}
 function exitExam(){if(confirm('Sınaqdan çıxmaq istəyirsiniz? Cavablar göndərilməyəcək.')){clearInterval(examTimer);$('exam-screen').classList.add('hidden');$('exam-screen').classList.remove('flex');$('dashboard-wrapper').classList.remove('hidden')}}
-async function submitExam(){if(examSubmitting)return;examSubmitting=true;clearInterval(examTimer);let correct=0,earnedPoints=0,maxPoints=0;questions.forEach((q,i)=>{const pts=Number(q.points)||1;maxPoints+=pts;if(examAnswers[i]===Number(q.correct)){correct++;earnedPoints+=pts}});let total=questions.length,percent=maxPoints?Math.round(earnedPoints/maxPoints*100):0;try{await db.collection('results').add({studentId:me.uid,studentName:profile.name,studentGrade:profile.grade,examId:examDoc.id,examTitle:examDoc.title,correct,total,earnedPoints,maxPoints,percent,answers:examAnswers,dateText:new Date().toLocaleString('az-AZ'),createdAt:firebase.firestore.FieldValue.serverTimestamp()});alert(`Sınaq tamamlandı!\nDüzgün cavab: ${correct}/${total}\nQazanılan bal: ${earnedPoints}/${maxPoints}\nNəticə: ${percent}%`)}catch(e){toast(friendly(e))}finally{$('exam-screen').classList.add('hidden');$('exam-screen').classList.remove('flex');$('dashboard-wrapper').classList.remove('hidden');tab='results';renderTabs();renderPanel()}}
+async function submitExam(){
+ if(examSubmitting)return;
+ examSubmitting=true;
+ clearInterval(examTimer);
+ let correct=0,earnedPoints=0,maxPoints=0;
+ questions.forEach((q,i)=>{
+  const pts=Number(q.points)||1;
+  maxPoints+=pts;
+  if(examAnswers[i]===Number(q.correct)){correct++;earnedPoints+=pts}
+ });
+ const total=questions.length;
+ const percent=maxPoints?Math.round(earnedPoints/maxPoints*100):0;
+ try{
+  await db.collection('results').add({
+   studentId:me.uid,studentName:profile.name,studentGrade:profile.grade,
+   examId:examDoc.id,examTitle:examDoc.title,correct,total,earnedPoints,maxPoints,
+   percent,answers:examAnswers,dateText:new Date().toLocaleString('az-AZ'),
+   createdAt:firebase.firestore.FieldValue.serverTimestamp()
+  });
+  $('exam-screen').classList.add('hidden');
+  $('exam-screen').classList.remove('flex');
+  $('dashboard-wrapper').classList.remove('hidden');
+  $('result-modal-correct').textContent=correct+'/'+total;
+  $('result-modal-points').textContent=earnedPoints.toFixed(2).replace(/\\.00$/,'')+'/'+maxPoints.toFixed(2).replace(/\\.00$/,'');
+  $('result-modal-percent').textContent=percent+'%';
+  $('result-modal-ring').style.setProperty('--score',percent+'%');
+  $('result-modal-subtitle').textContent=examDoc.title||'Sınaq nəticəsi';
+  $('result-modal').classList.add('show');
+ }catch(e){
+  toast(friendly(e));
+  $('exam-screen').classList.add('hidden');
+  $('exam-screen').classList.remove('flex');
+  $('dashboard-wrapper').classList.remove('hidden');
+  tab='results';renderTabs();renderPanel();
+ }
+}
+function closeResultModal(){
+ $('result-modal').classList.remove('show');
+ tab='exams';renderTabs();renderPanel();
+}
+function goToMyResults(){
+ $('result-modal').classList.remove('show');
+ tab='results';renderTabs();renderPanel();
+}
 function resultDate(r){if(r.createdAt&&r.createdAt.toDate)return r.createdAt.toDate();let d=new Date(r.dateText||'');return isNaN(d)?new Date(0):d}
 function renderResultsPanel(p){const mine=results.filter(r=>profile.role==='teacher'||r.studentId===me.uid);const sorted=[...mine].sort((a,b)=>resultDate(b)-resultDate(a));const avg=mine.length?Math.round(mine.reduce((s,r)=>s+(Number(r.percent)||0),0)/mine.length):0;const best=mine.length?Math.max(...mine.map(r=>Number(r.percent)||0)):0;const earned=mine.reduce((s,r)=>s+(Number(r.earnedPoints)||Number(r.correct)||0),0);const max=mine.reduce((s,r)=>s+(Number(r.maxPoints)||Number(r.total)||0),0);const correct=mine.reduce((s,r)=>s+(Number(r.correct)||0),0);const wrong=mine.reduce((s,r)=>s+Math.max(0,(Number(r.total)||0)-(Number(r.correct)||0)),0);const recent=sorted.slice(0,7).reverse();const bars=recent.map(r=>`<div class="flex-1 min-w-0 text-center"><div class="h-36 flex items-end justify-center"><div title="${Number(r.percent)||0}%" class="w-full max-w-10 rounded-t-lg bg-blue-500" style="height:${Math.max(4,Number(r.percent)||0)}%"></div></div><div class="text-[10px] text-slate-500 mt-2 truncate">${esc((r.examTitle||'Sınaq').slice(0,10))}</div><div class="text-xs font-bold">${Number(r.percent)||0}%</div></div>`).join('');const ranking=[...results].sort((a,b)=>(Number(b.percent)||0)-(Number(a.percent)||0));p.innerHTML=`<div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5"><div class="card"><div class="text-xs text-slate-500">Sınaqlar</div><div class="text-2xl font-extrabold mt-1">${mine.length}</div></div><div class="card"><div class="text-xs text-slate-500">Orta nəticə</div><div class="text-2xl font-extrabold mt-1">${avg}%</div></div><div class="card"><div class="text-xs text-slate-500">Ən yaxşı nəticə</div><div class="text-2xl font-extrabold mt-1">${best}%</div></div><div class="card"><div class="text-xs text-slate-500">Toplanan bal</div><div class="text-2xl font-extrabold mt-1">${earned.toFixed(2)} <span class="text-sm text-slate-400">/ ${max.toFixed(2)}</span></div></div></div>
 <div class="grid md:grid-cols-2 gap-4 mb-5"><div class="card"><h3 class="font-extrabold mb-4">Cavab statistikası</h3><div class="flex items-center gap-5"><div class="w-28 h-28 rounded-full shrink-0" style="background:conic-gradient(#16a34a 0 ${correct+wrong?correct/(correct+wrong)*100:0}%,#ef4444 0 100%)"></div><div class="text-sm space-y-2"><div><span class="inline-block w-3 h-3 rounded bg-green-600 mr-2"></span>Düzgün: <b>${correct}</b></div><div><span class="inline-block w-3 h-3 rounded bg-red-500 mr-2"></span>Səhv/boş: <b>${wrong}</b></div></div></div></div><div class="card"><h3 class="font-extrabold mb-4">Son 7 sınağın inkişaf qrafiki</h3><div class="flex items-end gap-2 h-48">${bars||'<div class="text-sm text-slate-400 self-center">Qrafik üçün hələ nəticə yoxdur.</div>'}</div></div></div>
-${profile.role==='student'?`<div class="card mb-5"><h3class="font-extrabold mb-3">🏅 Nailiyyətlər</h3><div class="flex flex-wrap gap-2">${mine.length>=1?'<span class="px-3 py-2 rounded-full bg-blue-50 text-blue-700 text-xs font-bold">🎯 İlk sınaq</span>':''}${mine.length>=5?'<span class="px-3 py-2 rounded-full bg-purple-50 text-purple-700 text-xs font-bold">🔥 5 sınaq tamamlandı</span>':''}${best>=80?'<span class="px-3 py-2 rounded-full bg-green-50 text-green-700 text-xs font-bold">🏆 80%+ nəticə</span>':''}${best===100&&mine.length?'<span class="px-3 py-2 rounded-full bg-yellow-50 text-yellow-700 text-xs font-bold">⭐ Mükəmməl nəticə</span>':''}${!mine.length?'<span class="text-sm text-slate-400">İlk sınağını tamamla və nailiyyət qazan!</span>':''}</div></div>`:''}
+${profile.role==='student'?`<div class="card mb-5"><h3 class="font-extrabold mb-3">🏅 Nailiyyətlər</h3><div class="flex flex-wrap gap-2">${mine.length>=1?'<span class="px-3 py-2 rounded-full bg-blue-50text-blue-700 text-xs font-bold">🎯 İlk sınaq</span>':''}${mine.length>=5?'<span class="px-3 py-2 rounded-full bg-purple-50 text-purple-700 text-xs font-bold">🔥 5 sınaq tamamlandı</span>':''}${best>=80?'<span class="px-3 py-2 rounded-full bg-green-50 text-green-700 text-xs font-bold">🏆 80%+ nəticə</span>':''}${best===100&&mine.length?'<span class="px-3 py-2 rounded-full bg-yellow-50 text-yellow-700 text-xs font-bold">⭐ Mükəmməl nəticə</span>':''}${!mine.length?'<span class="text-sm text-slate-400">İlk sınağını tamamla və nailiyyət qazan!</span>':''}</div></div>`:''}
 ${profile.role==='teacher'?`<div class="card mb-5 overflow-x-auto"><h3 class="text-lg font-extrabold mb-1">🏆 Şagirdlərin nəticə sıralaması</h3><p class="text-xs text-slate-500 mb-4">Sınaq nəticələri faizə görə sıralanıb.</p><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">№</th><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Bal</th><th class="p-3">Faiz</th></tr></thead><tbody>${ranking.map((r,i)=>`<tr class="border-t"><td class="p-3 font-bold">${i+1}</td><td class="p-3">${esc(r.studentName)}</td><td class="p-3">${esc(r.examTitle)}</td><td class="p-3">${Number(r.earnedPoints??r.correct)||0}/${Number(r.maxPoints??r.total)||0}</td><td class="p-3 font-extrabold text-green-700">${Number(r.percent)||0}%</td></tr>`).join('')||'<tr><td class="p-4" colspan="5">Nəticə yoxdur.</td></tr>'}</tbody></table></div>`:''}
 <div class="card overflow-x-auto"><h3 class="text-lg font-extrabold mb-4">${profile.role==='teacher'?'Bütün sınaq nəticələri':'Mənim sınaq tarixçəm'}</h3><table class="w-full text-left text-sm"><thead class="bg-slate-50"><tr><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Düzgün</th><th class="p-3">Qazanılan bal</th><th class="p-3">Faiz</th><th class="p-3">Tarix</th></tr></thead><tbody>${sorted.map(r=>`<tr class="border-t"><td class="p-3">${esc(r.studentName||'')}</td><td class="p-3">${esc(r.examTitle||'')}</td><td class="p-3">${Number(r.correct)||0}/${Number(r.total)||0}</td><td class="p-3 font-bold">${Number(r.earnedPoints??r.correct)||0}/${Number(r.maxPoints??r.total)||0}</td><td class="p-3 font-bold">${Number(r.percent)||0}%</td><td class="p-3">${esc(r.dateText||'')}</td></tr>`).join('')||'<tr><td class="p-4" colspan="6">Nəticə yoxdur.</td></tr>'}</tbody></table></div>`}
 </script>
