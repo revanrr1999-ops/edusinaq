@@ -122,7 +122,37 @@ async function uploadLessonImage(file){
  const result=await ref.put(file);
  return await result.ref.getDownloadURL();
 }
-async function addLesson(e){e.preventDefault();try{await db.collection('lessons').add({title:$('lesson-title').value.trim(),grade:$('lesson-grade').value.trim(),content:$('lesson-content').value.trim(),teacherId:me.uid,teacherName:profile.name,createdAt:firebase.firestore.FieldValue.serverTimestamp()});e.target.reset();toast('Dərs paylaşıldı')}catch(err){toast(friendly(err))}}
+async function addLesson(e){
+ e.preventDefault();
+ try{
+  const files=Array.from(
+   document.getElementById('lesson-images').files
+  ).slice(0,10);
+
+  const images=[];
+
+  for(const file of files){
+   const url=await uploadLessonImage(file);
+   images.push(url);
+  }
+
+  await db.collection('lessons').add({
+   title:$('lesson-title').value.trim(),
+   grade:$('lesson-grade').value.trim(),
+   content:$('lesson-content').value.trim(),
+   images:images,
+   teacherId:me.uid,
+   teacherName:profile.name,
+   createdAt:firebase.firestore.FieldValue.serverTimestamp()
+  });
+
+  e.target.reset();
+  document.getElementById('lesson-image-preview').innerHTML='';
+  toast('Dərs və şəkillər paylaşıldı');
+ }catch(err){
+  toast(friendly(err));
+ }
+}
 async function addExam(e){e.preventDefault();let qs=[...document.querySelectorAll('.q-builder')].map(b=>({text:b.querySelector('.q-text').value.trim(),options:[...b.querySelectorAll('.q-opt')].map(x=>x.value.trim()),correct:Number(b.querySelector('.q-correct').value)}));if(!qs.length)return toast('Ən azı bir sual əlavə edin');try{await db.collection('exams').add({title:$('exam-new-title').value.trim(),grade:$('exam-new-grade').value.trim(),duration:Number($('exam-new-duration').value),questions:qs,teacherId:me.uid,teacherName:profile.name,createdAt:firebase.firestore.FieldValue.serverTimestamp()});e.target.reset();$('builder').innerHTML='';toast('Sınaq yaradıldı')}catch(err){toast(friendly(err))}}
 async function deleteDoc(col,id){if(!confirm('Silmək istədiyinizə əminsiniz?'))return;try{await db.collection(col).doc(id).delete();toast('Silindi')}catch(e){toast(friendly(e))}}
 function beginExam(id){examDoc=exams.find(x=>x.id===id);if(!examDoc)return;questions=examDoc.questions||[];examAnswers={};examPos=0;examSeconds=examDoc.duration*60;examSubmitting=false;$('dashboard-wrapper').classList.add('hidden');$('exam-screen').classList.remove('hidden');$('exam-screen').classList.add('flex');$('exam-title').textContent=examDoc.title;renderQuestion();examTimer=setInterval(()=>{examSeconds--;let m=Math.floor(examSeconds/60),s=examSeconds%60;$('exam-timer').textContent=`${m}:${String(s).padStart(2,'0')}`;if(examSeconds<=0)submitExam()},1000)}
