@@ -559,13 +559,25 @@ function renderPanel(keepFocus = false) {
 
     p.innerHTML = statsBanner() + `
       ${profile.role === 'teacher' ? `
+        <div class="card mb-5">
+          <h2 class="text-lg font-extrabold mb-4">📊 Ümumi nəticələr</h2>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="rounded-xl bg-slate-50 p-3"><div class="text-xs text-slate-500">Nəticə sayı</div><div class="text-2xl font-black">${visibleResults.length}</div></div>
+            <div class="rounded-xl bg-slate-50 p-3"><div class="text-xs text-slate-500">Şagird sayı</div><div class="text-2xl font-black">${new Set(visibleResults.map(r => r.studentId).filter(Boolean)).size}</div></div>
+            <div class="rounded-xl bg-slate-50 p-3"><div class="text-xs text-slate-500">Orta nəticə</div><div class="text-2xl font-black text-green-700">${visibleResults.length ? Math.round(visibleResults.reduce((sum,r)=>sum+(Number(r.percent)||0),0)/visibleResults.length) : 0}%</div></div>
+            <div class="rounded-xl bg-slate-50 p-3"><div class="text-xs text-slate-500">Ən yüksək nəticə</div><div class="text-2xl font-black text-amber-600">${visibleResults.length ? Math.max(...visibleResults.map(r=>Number(r.percent)||0)) : 0}%</div></div>
+          </div>
+        </div>
         <div class="card mb-5 overflow-x-auto">
           <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <h2 class="text-lg font-extrabold">🏆 Şagirdlərin nəticə sıralaması</h2>
+              <h2 class="text-lg font-extrabold">🏆 Şagirdlərin nəticələri</h2>
               <p class="text-xs text-slate-500">Faizə görə yüksəkdən aşağı sıralanıb</p>
             </div>
-            ${visibleResults.length ? `<button onclick="exportResultsCSV()" class="btn dark">⬇ CSV (Excel) yüklə</button>` : ''}
+            <div class="flex flex-wrap gap-2">
+              ${visibleResults.length ? `<button onclick="exportResultsCSV()" class="btn dark">⬇ CSV (Excel) yüklə</button>` : ''}
+              ${visibleResults.length ? `<button onclick="clearAllResults()" class="btn danger">🗑 Nəticələri sil</button>` : ''}
+            </div>
           </div>
           <table class="w-full text-left text-sm min-w-[520px]">
             <thead class="bg-slate-50 text-slate-600">
@@ -1082,6 +1094,30 @@ function reviewResult(resultId) {
         <div class="p-5 overflow-y-auto space-y-3">${bodyHtml}</div>
       </div>
     </div>`);
+}
+
+async function clearAllResults() {
+  if (profile?.role !== 'teacher') {
+    toast('Bu əməliyyatı yalnız müəllim edə bilər.', 'error');
+    return;
+  }
+  if (!results.length) {
+    toast('Silinəcək nəticə yoxdur.');
+    return;
+  }
+  if (!confirm(`Bütün ${results.length} nəticə silinsin? Bu əməliyyat geri qaytarılmır.`)) return;
+  try {
+    const docs = await db.collection('results').get();
+    const allDocs = docs.docs;
+    for (let i = 0; i < allDocs.length; i += 450) {
+      const batch = db.batch();
+      allDocs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    toast('Bütün nəticələr silindi.', 'success');
+  } catch (e) {
+    toast('Nəticələri silmək mümkün olmadı: ' + friendly(e), 'error');
+  }
 }
 
 function exportResultsCSV() {
