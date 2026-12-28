@@ -471,7 +471,146 @@ function renderPanel(keepFocus = false) {
         ${profile.role === 'teacher' ? `
           <div class="flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100">
             <button onclick="editLesson('${l.id}')" class="btn soft">Redaktə et</button>
-            <button onclick="deleteDoc('lessons','${l.id}'3">${r.correct} / ${r.total}</td>
+            <button onclick="deleteDoc('lessons','${l.id}')" class="btn danger">Sil</button>
+          </div>` : ''}
+      </article>`).join('') || empty('Uyğun dərs materialı tapılmadı.');
+
+    if (keepFocus && $('lessons-list-container')) {
+      $('lessons-list-container').innerHTML = listHtml;
+      return;
+    }
+
+    p.innerHTML = statsBanner()
+      + (profile.role === 'teacher' ? lessonForm() : '')
+      + `<h3 class="font-extrabold text-lg mb-3">Dərs materialları (${filtered.length})</h3>`
+      + searchBar('Mövzu və ya sinif üzrə axtar...')
+      + `<div id="lessons-list-container" class="grid sm:grid-cols-2 gap-4">${listHtml}</div>`;
+  }
+  else if (tab === 'exams') {
+    const myResultsByExam = {};
+    results.filter(r => r.studentId === me.uid).forEach(r => {
+      if (!myResultsByExam[r.examId] || r.percent > myResultsByExam[r.examId].percent) {
+        myResultsByExam[r.examId] = r;
+      }
+    });
+
+    const filtered = exams.filter(x =>
+      !searchQuery ||
+      (x.title || '').toLowerCase().includes(searchQuery) ||
+      (x.grade || '').toLowerCase().includes(searchQuery)
+    );
+
+    const listHtml = filtered.map(x => {
+      const prev = myResultsByExam[x.id];
+      const maxPts = getExamMaxScore(x);
+      return `
+      <article class="card flex flex-col justify-between">
+        <div>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-500">⏱ ${x.duration} dəq • ❓ ${x.questions?.length || 0} sual • ⭐ ${maxPts} bal</span>
+            ${prev && profile.role === 'student'
+              ? `<span class="px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-bold">Ən yaxşı: ${prev.percent}%</span>`
+              : ''}
+          </div>
+          <h3 class="font-extrabold text-lg mt-2">${esc(x.title)}</h3>
+          <p class="text-sm text-slate-600 mt-1">${esc(x.grade || 'Bütün şagirdlər')}</p>
+        </div>
+        <div class="mt-4 pt-3 border-t border-slate-100">
+          ${profile.role === 'student'
+            ? `<button onclick="beginExam('${x.id}')" class="btn green w-full sm:w-auto">${prev ? 'Yenidən işlə' : 'Sınağa başla →'}</button>`
+            : `<div class="flex flex-wrap gap-2">
+                <button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button>
+                <button onclick="deleteDoc('exams','${x.id}')" class="btn danger">Sil</button>
+              </div>`}
+        </div>
+      </article>`;
+    }).join('') || empty('Uyğun sınaq tapılmadı.');
+
+    if (keepFocus && $('exams-list-container')) {
+      $('exams-list-container').innerHTML = listHtml;
+      return;
+    }
+
+    p.innerHTML = statsBanner()
+      + (profile.role === 'teacher' ? examForm() : '')
+      + `<h3 class="font-extrabold text-lg mb-3">Sınaqlar (${filtered.length})</h3>`
+      + searchBar('Sınaq adı və ya sinif üzrə axtar...')
+      + `<div id="exams-list-container" class="grid sm:grid-cols-2 gap-4">${listHtml}</div>`;
+  }
+  else {
+    const visibleResults = results.filter(r => profile.role === 'teacher' || r.studentId === me.uid);
+    const ranked = [...visibleResults].sort((a, b) => (Number(b.percent) || 0) - (Number(a.percent) || 0));
+
+    p.innerHTML = statsBanner() + `
+      ${profile.role === 'teacher' ? `
+        <div class="card mb-5 overflow-x-auto">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-lg font-extrabold">🏆 Şagirdlərin nəticə sıralaması</h2>
+              <p class="text-xs text-slate-500">Faizə görə yüksəkdən aşağı sıralanıb</p>
+            </div>
+            ${visibleResults.length ? `<button onclick="exportResultsCSV()" class="btn dark">⬇ CSV (Excel) yüklə</button>` : ''}
+          </div>
+          <table class="w-full text-left text-sm min-w-[520px]">
+            <thead class="bg-slate-50 text-slate-600">
+              <tr><th class="p-3 rounded-l-xl">№</th><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Düzgün</th><th class="p-3">Bal</th><th class="p-3 rounded-r-xl">Faiz</th></tr>
+            </thead>
+            <tbody>
+              ${ranked.map((r, i) => {
+                const { score, maxScore } = getResultScores(r);
+                return `
+                <tr class="border-t border-slate-100 hover:bg-slate-50/70">
+                  <td class="p-3 font-bold">${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td>
+                  <td class="p-3 font-medium">${esc(r.studentName)} <span class="text-xs text-slate-400">(${esc(r.studentGrade || '')})</span></td>
+                  <td class="p-3">${esc(r.examTitle)}</td>
+                  <td class="p-3">${r.correct}/${r.total}</td>
+                  <td class="p-3 font-bold text-slate-800">${score}/${maxScore}</td>
+                  <td class="p-3 font-extrabold text-green-700">${r.percent}%</td>
+                </tr>`;
+              }).join('') || `<tr><td class="p-4 text-slate-500" colspan="6">Hələ nəticə yoxdur.</td></tr>`}
+            </tbody>
+          </table>
+        </div>` : ''}
+
+      ${profile.role === 'student' ? `
+        <div class="grid sm:grid-cols-2 gap-4 mb-5">
+          ${visibleResults.map(r => {
+            const { score, maxScore } = getResultScores(r);
+            return `
+            <article class="result-card">
+              <div class="text-xs text-slate-500">${esc(r.dateText || '')}</div>
+              <h3 class="font-extrabold text-lg mt-1">${esc(r.examTitle || 'Sınaq')}</h3>
+              <div class="result-score">
+                <div class="text-xs opacity-90">Sınaq nəticəsi</div>
+                <div class="flex items-baseline gap-3">
+                  <div class="text-4xl font-black">${Number(r.percent) || 0}%</div>
+                  <div class="text-base font-bold opacity-95">⭐ ${score} / ${maxScore} bal</div>
+                </div>
+                <div class="text-sm mt-1.5">Düzgün cavab: <b>${r.correct}/${r.total}</b></div>
+              </div>
+              <div class="grid grid-cols-2 gap-2 mt-3">
+                <div class="bg-green-50 text-green-800 rounded-xl p-3"><div class="text-xs">Düzgün</div><b class="text-xl">${r.correct}</b></div>
+                <div class="bg-red-50 text-red-700 rounded-xl p-3"><div class="text-xs">Səhv / boş</div><b class="text-xl">${Math.max(0, (Number(r.total) || 0) - (Number(r.correct) || 0))}</b></div>
+              </div>
+              <button onclick="reviewResult('${r.id}')" class="btn soft w-full mt-3">Cavabları nəzərdən keçir</button>
+            </article>`;
+          }).join('') || `<div class="card text-center text-slate-500 sm:col-span-2">Hələ nəticən yoxdur. Sınaq işlədikdən sonra nəticələr burada görünəcək.</div>`}
+        </div>` : ''}
+
+      <div class="card overflow-x-auto">
+        <h2 class="text-lg font-extrabold mb-4">${profile.role === 'teacher' ? 'Bütün Sınaq Nəticələri' : 'Nəticələrin tarixçəsi'}</h2>
+        <table class="w-full text-left text-sm min-w-[540px]">
+          <thead class="bg-slate-50 text-slate-600">
+            <tr><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Doğru / Ümumi</th><th class="p-3">Bal</th><th class="p-3">Faiz</th><th class="p-3">Tarix</th></tr>
+          </thead>
+          <tbody>
+            ${visibleResults.map(r => {
+              const { score, maxScore } = getResultScores(r);
+              return `
+              <tr class="border-t border-slate-100 hover:bg-slate-50/70">
+                <td class="p-3">${esc(r.studentName)}</td>
+                <td class="p-3">${esc(r.examTitle)}</td>
+                <td class="p-3">${r.correct} / ${r.total}</td>
                 <td class="p-3 font-bold">${score} / ${maxScore}</td>
                 <td class="p-3 font-bold text-green-700">${r.percent}%</td>
                 <td class="p-3 text-xs text-slate-500">${esc(r.dateText || '')}</td>
@@ -501,7 +640,275 @@ function lessonForm() {
 }
 
 function editLesson(id) {
-  const l = lessons.find(v => v.id === id);text-slate-900 scale-105' : examAnswers[i] !== undefined ? 'border-green-700 bg-green-600 text-white' : 'border-red-500 bg-red-500 text-white'}">
+  const l = lessons.find(v => v.id === id);
+  if (!l || profile.role !== 'teacher') return;
+  $('dashboard-panel').innerHTML = `
+  <div class="card mb-6">
+    <div class="flex items-center justify-between gap-3 mb-4">
+      <h2 class="font-extrabold text-lg">Dərs materialını redaktə et</h2>
+      <button type="button" onclick="setTab('lessons')" class="btn soft">Geri</button>
+    </div>
+    <form onsubmit="saveLessonEdit(event,'${l.id}')" class="space-y-3">
+      <input id="lesson-edit-title" required class="input" value="${esc(l.title)}" placeholder="Mövzu adı">
+      <input id="lesson-edit-grade" required class="input" value="${esc(l.grade)}" placeholder="Sinif">
+      <textarea id="lesson-edit-content" required rows="6" class="input">${esc(l.content)}</textarea>
+      <div class="flex flex-wrap gap-2">
+        <button class="btn green">Dəyişiklikləri yadda saxla</button>
+        <button type="button" onclick="setTab('lessons')" class="btn soft">Ləğv et</button>
+      </div>
+    </form>
+  </div>`;
+}
+
+async function saveLessonEdit(e, id) {
+  e.preventDefault();
+  try {
+    await db.collection('lessons').doc(id).update({
+      title: $('lesson-edit-title').value.trim(),
+      grade: $('lesson-edit-grade').value.trim(),
+      content: $('lesson-edit-content').value.trim(),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    toast('Dərs yeniləndi', 'success');
+    setTab('lessons');
+  } catch (err) {
+    toast(friendly(err), 'error');
+  }
+}
+
+function examForm() {
+  return `
+  <div class="card mb-6">
+    <h2 class="font-extrabold text-lg mb-4">Yeni sınaq yarat</h2>
+    <form onsubmit="addExam(event)" class="space-y-3">
+      <input id="exam-new-title" required class="input" placeholder="Sınaq adı">
+      <div class="grid grid-cols-2 gap-3">
+        <input id="exam-new-grade" class="input" placeholder="Sinif (istəyə bağlı)">
+        <input id="exam-new-duration" type="number" min="1" max="180" value="15" required class="input" placeholder="Dəqiqə">
+      </div>
+      <div id="builder" class="space-y-4"></div>
+      <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
+      <div class="flex flex-wrap gap-2 pt-1">
+        <button type="button" onclick="addQuestionField()" class="btn bg-quizBadgeBg text-quizBadgeText hover:bg-blue-200">+ Sual əlavə et</button>
+        <button class="btn green">Sınağı yadda saxla</button>
+      </div>
+    </form>
+  </div>`;
+}
+
+function updateBuilderTotalPoints() {
+  const el = $('builder-total-points');
+  if (!el) return;
+  const sum = [...document.querySelectorAll('.q-points')].reduce((s, inp) => s + (Number(inp.value) > 0 ? Number(inp.value) : 0), 0);
+  el.textContent = `Ümumi bal: ${roundPts(sum)} bal`;
+}
+
+function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correct: 0, points: 1 }) {
+  const d = document.createElement('div');
+  d.className = 'q-builder p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5';
+  d.innerHTML = `
+    <div class="flex items-center justify-between">
+      <div class="font-bold text-sm text-slate-800">Sual</div>
+      <button type="button" onclick="this.closest('.q-builder').remove();renumberQuestions();updateBuilderTotalPoints()" class="text-red-600 text-xs font-bold hover:underline">Sualı sil</button>
+    </div>
+    <textarea required class="input q-text" rows="2" placeholder="Sual mətni"></textarea>
+    <div class="grid sm:grid-cols-2 gap-2">
+      ${['A', 'B', 'C', 'D', 'E'].map(a => `<input required class="input q-opt" placeholder="${a} variantı">`).join('')}
+    </div>
+    <div class="flex flex-wrap items-center gap-4 pt-1">
+      <div class="flex items-center gap-2">
+        <label class="text-xs font-bold whitespace-nowrap">Düzgün cavab:</label>
+        <select class="input q-correct max-w-[100px]">
+          ${['A', 'B', 'C', 'D', 'E'].map((a, i) => `<option value="${i}">${a}</option>`).join('')}
+        </select>
+      </div>
+      <div class="flex items-center gap-2">
+        <label class="text-xs font-bold whitespace-nowrap">Bal:</label>
+        <input type="number" min="0.5" step="0.5" required class="input q-points max-w-[100px]" placeholder="1" oninput="updateBuilderTotalPoints()">
+      </div>
+    </div>`;
+  d.querySelector('.q-text').value = q.text || '';
+  d.querySelectorAll('.q-opt').forEach((el, i) => el.value = (q.options || [])[i] || '');
+  d.querySelector('.q-correct').value = String(Number(q.correct) || 0);
+  d.querySelector('.q-points').value = String(qPoints(q));
+  $('builder').appendChild(d);
+  renumberQuestions();
+  updateBuilderTotalPoints();
+  return d;
+}
+
+function renumberQuestions() {
+  document.querySelectorAll('.q-builder').forEach((d, i) => d.querySelector('.font-bold').textContent = 'Sual ' + (i + 1));
+}
+function addQuestionField() { makeQuestionField(); }
+
+function editExam(id) {
+  const x = exams.find(v => v.id === id);
+  if (!x) return;
+  if (profile.role !== 'teacher' || (x.teacherId && x.teacherId !== me.uid)) {
+    toast('Bu sınağı redaktə etmək icazəniz yoxdur.', 'error');
+    return;
+  }
+  $('dashboard-panel').innerHTML = `
+  <div class="card mb-6">
+    <div class="flex items-center justify-between gap-3 mb-4">
+      <h2 class="font-extrabold text-lg">Sınağı redaktə et</h2>
+      <button type="button" onclick="setTab('exams')" class="btn soft">Geri</button>
+    </div>
+    <form onsubmit="saveExamEdit(event,'${x.id}')" class="space-y-3">
+      <input id="exam-edit-title" required class="input" placeholder="Sınaq adı">
+      <div class="grid grid-cols-2 gap-3">
+        <input id="exam-edit-grade" class="input" placeholder="Sinif">
+        <input id="exam-edit-duration" type="number" min="1" max="180" required class="input" placeholder="Dəqiqə">
+      </div>
+      <div id="builder" class="space-y-4"></div>
+      <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
+      <div class="flex flex-wrap gap-2 pt-2">
+        <button type="button" onclick="addQuestionField()" class="btn bg-quizBadgeBg text-quizBadgeText">+ Sual əlavə et</button>
+        <button class="btn green">Dəyişiklikləri yadda saxla</button>
+        <button type="button" onclick="setTab('exams')" class="btn soft">Ləğv et</button>
+      </div>
+    </form>
+  </div>`;
+  $('exam-edit-title').value = x.title || '';
+  $('exam-edit-grade').value = x.grade || '';
+  $('exam-edit-duration').value = x.duration || 15;
+  (x.questions || []).forEach(q => makeQuestionField(q));
+  if (!(x.questions || []).length) makeQuestionField();
+}
+
+function collectQuestionsFromBuilder() {
+  return [...document.querySelectorAll('.q-builder')].map(b => ({
+    text: b.querySelector('.q-text').value.trim(),
+    options: [...b.querySelectorAll('.q-opt')].map(v => v.value.trim()),
+    correct: Number(b.querySelector('.q-correct').value),
+    points: qPoints({ points: b.querySelector('.q-points').value })
+  }));
+}
+
+async function saveExamEdit(e, id) {
+  e.preventDefault();
+  const qs = collectQuestionsFromBuilder();
+  if (!qs.length) { toast('Ən azı bir sual saxlayın.', 'error'); return; }
+  try {
+    await db.collection('exams').doc(id).update({
+      title: $('exam-edit-title').value.trim(),
+      grade: $('exam-edit-grade').value.trim(),
+      duration: Number($('exam-edit-duration').value),
+      questions: qs,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    toast('Sınaq uğurla yeniləndi.', 'success');
+    setTab('exams');
+  } catch (err) { toast(friendly(err), 'error'); }
+}
+
+async function addLesson(e) {
+  e.preventDefault();
+  try {
+    await db.collection('lessons').add({
+      title: $('lesson-title').value.trim(),
+      grade: $('lesson-grade').value.trim(),
+      content: $('lesson-content').value.trim(),
+      teacherId: me.uid,
+      teacherName: profile.name,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    e.target.reset();
+    toast('Dərs paylaşıldı', 'success');
+  } catch (err) { toast(friendly(err), 'error'); }
+}
+
+async function addExam(e) {
+  e.preventDefault();
+  const qs = collectQuestionsFromBuilder();
+  if (!qs.length) return toast('Ən azı bir sual əlavə edin', 'error');
+  try {
+    await db.collection('exams').add({
+      title: $('exam-new-title').value.trim(),
+      grade: $('exam-new-grade').value.trim(),
+      duration: Number($('exam-new-duration').value),
+      questions: qs,
+      teacherId: me.uid,
+      teacherName: profile.name,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    e.target.reset();
+    $('builder').innerHTML = '';
+    updateBuilderTotalPoints();
+    toast('Sınaq yaradıldı', 'success');
+  } catch (err) { toast(friendly(err), 'error'); }
+}
+
+async function deleteDoc(col, id) {
+  if (!confirm('Silmək istədiyinizə əminsiniz?')) return;
+  try {
+    await db.collection(col).doc(id).delete();
+    toast('Uğurla silindi', 'success');
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+function updateTimerUI() {
+  const m = Math.floor(examSeconds / 60);
+  const s = examSeconds % 60;
+  const el = $('exam-timer');
+  el.textContent = `⏱ ${m}:${String(s).padStart(2, '0')}`;
+  if (examSeconds <= 60) {
+    el.className = 'px-4 py-1.5 rounded-full bg-red-600 text-white font-extrabold text-base tabular-nums animate-pulse';
+  } else {
+    el.className = 'px-4 py-1.5 rounded-full bg-red-50 text-red-600 font-extrabold text-base tabular-nums';
+  }
+}
+
+function beginExam(id) {
+  examDoc = exams.find(x => x.id === id);
+  if (!examDoc || !(examDoc.questions || []).length) {
+    toast('Bu sınaqda sual tapılmadı.', 'error');
+    return;
+  }
+  questions = examDoc.questions;
+  examAnswers = {};
+  examPos = 0;
+  examSeconds = (Number(examDoc.duration) || 15) * 60;
+  examSubmitting = false;
+
+  $('dashboard-wrapper').classList.add('hidden');
+  $('exam-screen').classList.remove('hidden');
+  $('exam-screen').classList.add('flex');
+  $('exam-title').textContent = examDoc.title;
+
+  updateTimerUI();
+  renderQuestion();
+  clearInterval(examTimer);
+  examTimer = setInterval(() => {
+    examSeconds--;
+    updateTimerUI();
+    if (examSeconds <= 0) submitExam();
+  }, 1000);
+}
+
+function renderQuestion() {
+  const q = questions[examPos];
+  const answeredCount = Object.keys(examAnswers).length;
+  const pts = qPoints(q);
+  $('exam-progress-text').textContent = `Cavablandırılıb: ${answeredCount} / ${questions.length} • Ümumi: ${getExamMaxScore(examDoc)} bal`;
+
+  $('exam-question').innerHTML = `
+    <div class="flex flex-wrap items-center gap-2 mb-2">
+      <span class="text-xs font-bold text-slate-500 uppercase tracking-wide">Sual ${examPos + 1} / ${questions.length}</span>
+      <span class="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold">⭐ ${pts} bal</span>
+    </div>
+    <h3 class="text-lg font-bold text-slate-900 mb-5 leading-snug">${esc(q.text)}</h3>
+    <div class="space-y-3">
+      ${q.options.map((o, i) => `
+        <button onclick="chooseAnswer(${i})" class="w-full text-left p-4 rounded-xl border-2 transition ${examAnswers[examPos] === i ? 'border-quizYellow bg-yellow-50 font-semibold' : 'border-slate-200 hover:bg-slate-50'}">
+          <b class="mr-2 text-slate-700">${'ABCDE'[i]}.</b>${esc(o)}
+        </button>`).join('')}
+    </div>`;
+
+  $('exam-nav').innerHTML = questions.map((_, i) => `
+    <button onclick="goQuestion(${i})" aria-label="${i + 1}-ci sual"
+      class="w-10 h-10 rounded-lg border-2 font-bold shadow-sm transition ${i === examPos ? 'border-yellow-600 bg-yellow-400 text-slate-900 scale-105' : examAnswers[i] !== undefined ? 'border-green-700 bg-green-600 text-white' : 'border-red-500 bg-red-500 text-white'}">
       ${i + 1}
     </button>`).join('');
 
@@ -515,6 +922,116 @@ function chooseAnswer(i) { examAnswers[examPos] = i; renderQuestion(); }
 function goQuestion(i) { if (i >= 0 && i < questions.length) { examPos = i; renderQuestion(); } }
 
 function exitExam() {
+  if (confirm('Sınaqdan çıxmaq istəyirsiniz? Cavablar göndərilməyəcək.')) {
+    clearInterval(examTimer);
+    $('exam-screen').classList.add('hidden');
+    $('exam-screen').classList.remove('flex');
+    $('dashboard-wrapper').classList.remove('hidden');
+  }
+}
+
+function confirmSubmitExam() {
+  const emptyCount = questions.length - Object.keys(examAnswers).length;
+  const msg = emptyCount > 0
+    ? `${emptyCount} sual boş qalıb. Sınağı bitirmək istədiyinizə əminsiniz?`
+    : 'Sınağı bitirib cavabları təsdiqləmək istəyirsiniz?';
+  if (confirm(msg)) submitExam();
+}
+
+async function submitExam() {
+  if (examSubmitting) return;
+  examSubmitting = true;
+  clearInterval(examTimer);
+
+  let correct = 0;
+  let score = 0;
+  let maxScore = 0;
+
+  questions.forEach((q, i) => {
+    const pts = qPoints(q);
+    maxScore += pts;
+    if (examAnswers[i] === Number(q.correct)) {
+      correct++;
+      score += pts;
+    }
+  });
+
+  score = roundPts(score);
+  maxScore = roundPts(maxScore);
+  const total = questions.length;
+  const percent = maxScore ? Math.round((score / maxScore) * 100) : 0;
+  let savedId = null;
+
+  try {
+    const docRef = await db.collection('results').add({
+      studentId: me.uid,
+      studentName: profile.name,
+      studentGrade: profile.grade,
+      examId: examDoc.id,
+      examTitle: examDoc.title,
+      correct,
+      total,
+      score,
+      maxScore,
+      percent,
+      answers: examAnswers,
+      dateText: new Date().toLocaleString('az-AZ'),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    savedId = docRef.id;
+    showExamResult(correct, total, percent, score, maxScore, savedId);
+  } catch (e) {
+    toast(friendly(e), 'error');
+  } finally {
+    $('exam-screen').classList.add('hidden');
+    $('exam-screen').classList.remove('flex');
+    $('dashboard-wrapper').classList.remove('hidden');
+    tab = 'results';
+    renderTabs();
+    renderPanel();
+  }
+}
+
+function showExamResult(correct, total, percent, score, maxScore, resultId = null) {
+  const old = $('exam-result-modal');
+  if (old) old.remove();
+  const wrong = Math.max(0, total - correct);
+  const msg = percent >= 80
+    ? 'Əla nəticə! Belə davam et.'
+    : percent >= 50
+      ? 'Yaxşıdır, daha çox məşq et!'
+      : 'Növbəti sınaqda daha yüksək nəticə əldə edə bilərsən!';
+
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="exam-result-modal" class="fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-4 fade-in">
+      <div class="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 sm:p-8 text-center">
+        <div class="mx-auto w-16 h-16 rounded-full bg-green-100 text-green-600 text-4xl flex items-center justify-center mb-4">✓</div>
+        <h2 class="text-2xl font-extrabold text-green-800">Sınaq tamamlandı!</h2>
+        <p class="text-slate-500 mt-1">${esc(examDoc?.title || 'Sınaq')}</p>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-6">
+          <div class="rounded-2xl bg-green-50 p-3"><div class="text-green-600 text-lg">✓</div><b class="text-lg">${correct}/${total}</b><p class="text-[11px] text-slate-500">Düzgün</p></div>
+          <div class="rounded-2xl bg-red-50 p-3"><div class="text-red-500 text-lg">×</div><b class="text-lg">${wrong}</b><p class="text-[11px] text-slate-500">Səhv/boş</p></div>
+          <div class="rounded-2xl bg-amber-50 p-3"><div class="text-amber-600 text-lg">★</div><b class="text-lg">${score}/${maxScore}</b><p class="text-[11px] text-slate-500">Bal</p></div>
+          <div class="rounded-2xl bg-blue-50 p-3"><div class="text-blue-600 text-lg">▥</div><b class="text-lg">${percent}%</b><p class="text-[11px] text-slate-500">Nəticə</p></div>
+        </div>
+        <div class="rounded-2xl bg-green-50 border border-green-100 text-green-800 p-4 mt-5 font-semibold text-sm">${esc(msg)}</div>
+        <div class="space-y-2 mt-5">
+          ${resultId ? `<button onclick="$('exam-result-modal').remove();reviewResult('${resultId}')" class="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 text-sm">Cavabları nəzərdən keçir</button>` : ''}
+          <button onclick="$('exam-result-modal').remove()" class="w-full rounded-2xl bg-green-600 hover:bg-green-700 text-white font-extrabold py-3.5">Başa düşdüm ✓</button>
+        </div>
+      </div>
+    </div>`);
+}
+
+function reviewResult(resultId) {
+  const r = results.find(x => x.id === resultId);
+  if (!r) return toast('Nəticə tapılmadı', 'error');
+  const ex = exams.find(x => x.id === r.examId);
+  if (!ex) return toast('Bu sınaq artıq silinib.', 'error');
+
+  const old = $('review-modal');
+  if (old) old.remove();
+
   const ans = r.answers || {};
   const { score, maxScore } = getResultScores(r);
   const bodyHtml = (ex.questions || []).map((q, i) => {
