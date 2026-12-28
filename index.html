@@ -59,6 +59,9 @@ tailwind.config = {
     background: #fff; border: 1px solid #e2e8f0; border-radius: 20px;
     padding: 16px; box-shadow: 0 3px 12px rgba(15, 23, 42, .05);
   }
+  .lesson-details summary::-webkit-details-marker { display: none; }
+  .lesson-details[open] .lesson-chevron { transform: rotate(180deg); }
+  .lesson-details summary:focus-visible { outline: 3px solid #bfdbfe; outline-offset: -3px; }
   .result-score {
     background: linear-gradient(135deg, #14532d, #199f51);
     color: #fff; border-radius: 16px; padding: 16px; margin-top: 12px;
@@ -398,8 +401,20 @@ function startListeners() {
     if ($('exam-screen').classList.contains('hidden')) renderPanel();
   }, e => toast(friendly(e), 'error'));
 
-  resultListener = db.collection('results').orderBy('createdAt', 'desc').onSnapshot(s => {
+  // Şagird yalnız öz UID-si ilə əlaqəli nəticələri alır; müəllim bütün nəticələri görə bilər.
+  const resultsQuery = profile.role === 'teacher'
+    ? db.collection('results').orderBy('createdAt', 'desc')
+    : db.collection('results').where('studentId', '==', me.uid);
+  resultListener = resultsQuery.onSnapshot(s => {
     results = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    // Şagird sorğusunda tarix sıralamasını lokal edirik ki, əlavə indeks tələb olunmasın.
+    if (profile.role !== 'teacher') {
+      results.sort((a, b) => {
+        const at = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const bt = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        return bt - at;
+      });
+    }
     if ($('exam-screen').classList.contains('hidden')) renderPanel();
   }, e => toast(friendly(e), 'error'));
 }
@@ -478,14 +493,23 @@ function renderPanel(keepFocus = false) {
       (l.content || '').toLowerCase().includes(searchQuery)
     );
     const listHtml = filtered.map(l => `
-      <article class="card flex flex-col justify-between">
-        <div>
-          <span class="inline-block px-3 py-1 rounded-full bg-quizBadgeBg text-quizBadgeText text-xs font-bold">${esc(l.grade)}</span>
-          <h3 class="font-extrabold text-lg mt-2.5">${esc(l.title)}</h3>
-          <p class="text-sm text-slate-600 mt-2 whitespace-pre-line leading-relaxed">${esc(l.content)}</p>
-        </div>
+      <article class="lesson-card bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition">
+        <details class="lesson-details">
+          <summary class="list-none cursor-pointer p-5 flex items-center gap-3">
+            <span class="shrink-0 w-11 h-11 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center text-xl">📘</span>
+            <span class="min-w-0 flex-1">
+              <span class="inline-block px-2.5 py-1 rounded-full bg-quizBadgeBg text-quizBadgeText text-[11px] font-bold">${esc(l.grade)}</span>
+              <span class="block font-extrabold text-base mt-1.5">${esc(l.title)}</span>
+              <span class="block text-xs text-slate-500 mt-1">Məlumatı açmaq üçün toxunun</span>
+            </span>
+            <span class="lesson-chevron text-slate-400 text-xl transition-transform">⌄</span>
+          </summary>
+          <div class="px-5 pb-5 pt-1 border-t border-slate-100">
+            <p class="text-sm text-slate-700 mt-3 whitespace-pre-line leading-relaxed">${esc(l.content)}</p>
+          </div>
+        </details>
         ${profile.role === 'teacher' ? `
-          <div class="flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100">
+          <div class="flex flex-wrap gap-2 px-5 pb-4">
             <button onclick="editLesson('${l.id}')" class="btn soft">Redaktə et</button>
             <button onclick="deleteDoc('lessons','${l.id}')" class="btn danger">Sil</button>
           </div>` : ''}
