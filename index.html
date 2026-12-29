@@ -1737,5 +1737,23 @@ function addBulk() {
   toast(list.length + ' sual əlavə edildi.', 'success');
 }
 </script>
+<script>
+// Proqram haqqında
+function openAbout() {
+  sheet('Proqram haqqında', `
+    <p class="text-sm"><b>EduSınaq</b> müəllim və şagirdlər üçün dərs və sınaq platformasıdır.</p>
+    <ul class="list-disc pl-5 text-sm space-y-1">
+      <li>Fənlər üzrə dərs materialları</li>
+      <li>Vaxt ölçən sınaqlar və cavabların təhlili</li>
+      <li>Müəllimlər üçün sual hazırlama və statistika</li>
+    </ul>
+    <p class="text-sm">Müəllif: <b>Rəvan Rzazadə</b></p>
+    <p class="text-sm">Əlaqə: <a href="mailto:revanrr1999@gmail.com" class="font-bold text-blue-600 select-all">revanrr1999@gmail.com</a></p>
+    <p class="text-sm">Telefon: <a href="tel:+994512526260" class="font-bold text-blue-600 select-all">051-252-62-60</a></p>
+    <p class="text-xs text-slate-500">Versiya 1.0</p>`);
+}
+document.querySelector('#dashboard-wrapper header > div').lastElementChild
+  .insertAdjacentHTML('afterbegin', '<button type="button" class="btn soft" onclick="openAbout()" aria-label="Proqram haqqında">ℹ️</button>');
+</script>
 </body>
 </html>
