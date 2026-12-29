@@ -184,6 +184,9 @@ tailwind.config = {
           <div id="header-user-name" class="text-sm font-bold leading-tight"></div>
           <div id="header-user-meta" class="text-xs text-slate-500"></div>
         </div>
+        <button onclick="toggleNotices()" aria-label="Bildirişlər" class="relative w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-base">🔔
+          <span id="notice-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold leading-[18px]"></span>
+        </button>
         <button onclick="logout()" class="px-3.5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">Çıxış</button>
       </div>
     </div>
@@ -378,6 +381,107 @@ function askConfirm(message, { title = 'Təsdiq edin', okText = 'Bəli', danger 
   });
 }
 
+// ---------- Bildirişlər ----------
+let notices = [], noticeListener = null;
+
+const noticeTime = n => n.createdAt?.toMillis ? n.createdAt.toMillis() : Date.now();
+function getSeen() { try { return Number(localStorage.getItem('seen_' + me.uid)) || 0; } catch { return 0; } }
+function setSeen(v) { try { localStorage.setItem('seen_' + me.uid, String(v)); } catch {} }
+
+function startNotices() {
+  let first = true;
+  noticeListener = db.collection('notifications').orderBy('createdAt', 'desc').limit(50).onSnapshot(s => {
+    notices = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (!first) s.docChanges().forEach(c => {
+      const n = c.doc.data();
+      if (c.type === 'added' && n.teacherId !== me.uid) toast('🔔 ' + n.title);
+    });
+    first = false;
+    if ($('notice-panel')) { renderNotices(); markSeen(); }
+    updateBadge();
+  }, e => toast(friendly(e), 'error'));
+}
+
+function updateBadge() {
+  const seen = getSeen();
+  const count = notices.filter(n => n.teacherId !== me.uid && noticeTime(n) > seen).length;
+  $('notice-badge').textContent = count > 9 ? '9+' : count;
+  $('notice-badge').classList.toggle('hidden', !count);
+}
+
+function markSeen() {
+  if (notices.length) setSeen(Math.max(...notices.map(noticeTime)));
+  updateBadge();
+}
+
+function closeNotices() { $('notice-panel')?.remove(); }
+
+function toggleNotices() {
+  if ($('notice-panel')) return closeNotices();
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="notice-panel" class="fixed inset-0 z-[90] bg-slate-900/40 flex items-start justify-center p-3 pt-16 fade-in" onclick="if(event.target===this)closeNotices()">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md max-h-[75vh] flex flex-col overflow-hidden">
+        <div class="p-4 flex items-center justify-between border-b border-slate-100">
+          <h3 class="font-extrabold text-lg">🔔 Bildirişlər</h3>
+          <button onclick="closeNotices()" class="btn soft !py-1.5 !px-3">Bağla</button>
+        </div>
+        <div class="overflow-y-auto p-4 space-y-3">
+          ${profile.role === 'teacher' ? `
+            <form onsubmit="sendNotice(event)" class="space-y-2 pb-3 border-b border-slate-100">
+              <input id="notice-title" required maxlength="100" class="input" placeholder="Başlıq">
+              <textarea id="notice-text" required maxlength="500" rows="3" class="input" placeholder="Mesajınız"></textarea>
+              <button class="btn green w-full">Hamıya göndər</button>
+            </form>` : ''}
+          <div id="notice-list" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>`);
+  renderNotices();
+  markSeen();
+}
+
+function renderNotices() {
+  const icons = { exam: '📝', lesson: '📚', message: '💬' };
+  $('notice-list').innerHTML = notices.map(n => `
+    <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3">
+      <div class="font-bold text-sm">${icons[n.type] || '💬'} ${esc(n.title)}</div>
+      <p class="text-sm text-slate-600 mt-1 whitespace-pre-line break-words">${esc(n.text)}</p>
+      <div class="flex justify-between items-center gap-2 mt-2 text-[11px] text-slate-400">
+        <span>${esc(n.teacherName)} • ${esc(new Date(noticeTime(n)).toLocaleString('az-AZ'))}</span>
+        ${n.teacherId === me.uid ? `<button onclick="deleteNotice('${n.id}')" class="text-red-600 font-bold">Sil</button>` : ''}
+      </div>
+    </div>`).join('') || '<p class="text-sm text-slate-500 text-center py-4">Hələ bildiriş yoxdur.</p>';
+}
+
+function addNotice(type, title, text) {
+  return db.collection('notifications').add({
+    type,
+    title: String(title).slice(0, 100),
+    text: String(text).slice(0, 500),
+    teacherId: me.uid,
+    teacherName: profile.name,
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  });
+}
+
+async function sendNotice(e) {
+  e.preventDefault();
+  const form = e.target, btn = e.submitter;
+  if (btn) btn.disabled = true;
+  try {
+    await addNotice('message', $('notice-title').value.trim(), $('notice-text').value.trim());
+    form.reset();
+    toast('Mesaj göndərildi', 'success');
+  } catch (err) { toast(friendly(err), 'error'); }
+  finally { if (btn) btn.disabled = false; }
+}
+
+async function deleteNotice(id) {
+  if (!await askConfirm('Bu bildiriş silinsin?', { title: 'Silinsin?', okText: 'Sil', danger: true })) return;
+  try { await db.collection('notifications').doc(id).delete(); }
+  catch (e) { toast(friendly(e), 'error'); }
+}
+
 function toast(msg, type = 'info') {
   const colors = { info: 'bg-slate-900', success: 'bg-green-700', error: 'bg-red-600' };
   const el = document.createElement('div');
@@ -488,10 +592,15 @@ auth.onAuthStateChanged(async user => {
 function stopListeners() {
   [lessonListener, examListener, resultListener].forEach(fn => fn && fn());
   lessonListener = examListener = resultListener = null;
+  if (noticeListener) noticeListener();
+  noticeListener = null;
+  notices = [];
+  closeNotices();
 }
 
 function startListeners() {
   stopListeners();
+  startNotices();
   lessonListener = db.collection('lessons').orderBy('createdAt', 'desc').onSnapshot(s => {
     lessons = s.docs.map(d => ({ id: d.id, ...d.data() }));
     if ($('exam-screen').classList.contains('hidden')) renderPanel();
@@ -1008,6 +1117,7 @@ async function addLesson(e) {
   try {
     if (file) data.filePath = uploaded = await uploadFile('lessons', file);
     await db.collection('lessons').add(data);
+    addNotice('lesson', 'Yeni dərs paylaşıldı', `${data.title} (${data.grade})`).catch(e => toast(friendly(e), 'error'));
     form.reset();
     toast('Dərs paylaşıldı', 'success');
   } catch (err) {
@@ -1037,6 +1147,7 @@ async function addExam(e) {
   try {
     await uploadQuestionImages(qs, uploaded);
     await db.collection('exams').add(data);
+    addNotice('exam', 'Yeni sınaq paylaşıldı', `${data.title} — ${data.duration} dəqiqə, ${qs.length} sual`).catch(e => toast(friendly(e), 'error'));
     form.reset();
     const builder = form.querySelector('#builder');
     if (builder) builder.innerHTML = '';
