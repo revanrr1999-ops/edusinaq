@@ -155,11 +155,12 @@ tailwind.config = {
       </div>
       <div>
         <label class="block text-xs font-bold mb-1">Rol</label>
-        <select id="reg-role" class="input" onchange="$('reg-code').classList.toggle('hidden', this.value !== 'teacher')">
+        <select id="reg-role" class="input" onchange="['reg-code','reg-subject'].forEach(i => $(i).classList.toggle('hidden', this.value !== 'teacher'))">
           <option value="student">Şagird</option>
           <option value="teacher">Müəllim</option>
         </select>
         <input id="reg-code" class="input hidden mt-2" placeholder="Müəllim dəvət kodu" autocomplete="off">
+        <select id="reg-subject" class="input hidden mt-2"><option value="">Fənninizi seçin</option><option>Riyaziyyat</option><option>Azərbaycan dili</option><option>İngilis dili</option><option>Tarix</option><option>Fizika</option><option>Kimya</option><option>Biologiya</option><option>Coğrafiya</option><option>İnformatika</option></select>
       </div>
       <button id="reg-submit-btn" class="w-full py-3 rounded-xl bg-quizGreen hover:bg-green-700 text-white font-bold text-sm transition">Qeydiyyatdan keç</button>
     </form>
@@ -520,6 +521,7 @@ async function handleRegister(e) {
   const btn = $('reg-submit-btn');
   const role = $('reg-role').value;
   const code = $('reg-code').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (role === 'teacher' && !$('reg-subject').value) return toast('Fənninizi seçin.', 'error');
   if (role === 'teacher' && !code) return toast('Müəllim dəvət kodunu yazın.', 'error');
   btn.disabled = true;
   let done;
@@ -536,6 +538,7 @@ async function handleRegister(e) {
     const batch = db.batch();
     if (role === 'teacher') {
       data.inviteCode = code;
+      data.subject = $('reg-subject').value;
       batch.update(db.collection('invites').doc(code), { usedBy: cred.user.uid });
     }
     batch.set(db.collection('profiles').doc(cred.user.uid), data);
@@ -625,6 +628,7 @@ auth.onAuthStateChanged(async user => {
     isAdmin = profile.role === 'teacher' && (await db.collection('admins').doc(user.uid).get().then(d => d.exists).catch(() => false));
     openDashboard();
     startListeners();
+    if (profile.role === 'teacher' && !isAdmin && !profile.subject) askSubject();
   } catch (e) {
     toast(friendly(e), 'error');
   }
@@ -732,7 +736,10 @@ function statsBanner() {
 let subjectFilter = '';
 const allSubjects = () => [...new Set(['Riyaziyyat', 'Azərbaycan dili', 'İngilis dili', 'Tarix', 'Fizika', 'Kimya', 'Biologiya', 'Coğrafiya', 'İnformatika', ...[...lessons, ...exams].map(x => x.subject).filter(Boolean)])];
 
+const canManage = item => isAdmin || (profile.role === 'teacher' && item.teacherId === me.uid);
+
 function subjectInput(id, value = '') {
+  if (!isAdmin && profile.subject) return `<input id="${id}" readonly class="input bg-slate-100" value="${esc(profile.subject)}">`;
   return `<input id="${id}" required list="${id}-list" value="${esc(value)}" class="input" placeholder="Fənn (seçin və ya yazın)">
     <datalist id="${id}-list">${allSubjects().map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
 }
@@ -779,8 +786,8 @@ function renderPanel(keepFocus = false) {
         </details>
         ${profile.role === 'teacher' ? `
           <div class="flex flex-wrap gap-2 px-5 pb-4">
-            <button onclick="editLesson('${l.id}')" class="btn soft">Redaktə et</button>
-            <button onclick="deleteDoc('lessons','${l.id}')" class="btn danger">Sil</button>
+            ${canManage(l) ? `<button onclick="editLesson('${l.id}')" class="btn soft">Redaktə et</button>
+            <button onclick="deleteDoc('lessons','${l.id}')" class="btn danger">Sil</button>` : ''}
           </div>` : ''}
       </article>`).join('') || empty('Uyğun dərs materialı tapılmadı.');
 
@@ -831,9 +838,9 @@ function renderPanel(keepFocus = false) {
           ${profile.role === 'student'
             ? `<button onclick="beginExam('${x.id}')" class="btn green w-full sm:w-auto">${prev ? 'Yenidən işlə' : 'Sınağa başla →'}</button>`
             : `<div class="flex flex-wrap gap-2">
-                <button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button>
+                ${canManage(x) ? `<button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button>
                 <button onclick="showStats('${x.id}')" class="btn soft">📊 Statistika</button>
-                <button onclick="deleteDoc('exams','${x.id}')" class="btn danger">Sil</button>
+                <button onclick="deleteDoc('exams','${x.id}')" class="btn danger">Sil</button>` : `<span class="text-xs text-slate-500">Müəllif: ${esc(x.teacherName || '—')}</span>`}
               </div>`}
         </div>
       </article>`;
@@ -875,7 +882,7 @@ function renderPanel(keepFocus = false) {
             </div>
             <div class="flex flex-wrap gap-2">
               ${visibleResults.length ? `<button onclick="exportResultsCSV()" class="btn dark">⬇ CSV (Excel) yüklə</button>` : ''}
-              ${visibleResults.length ? `<button onclick="clearAllResults()" class="btn danger">🗑 Nəticələri sil</button>` : ''}
+              ${isAdmin && visibleResults.length ? `<button onclick="clearAllResults()" class="btn danger">🗑 Nəticələri sil</button>` : ''}
             </div>
           </div>
           <table class="w-full text-left text-sm min-w-[520px]">
@@ -1754,6 +1761,24 @@ function openAbout() {
 }
 document.querySelector('#dashboard-wrapper header > div').lastElementChild
   .insertAdjacentHTML('afterbegin', '<button type="button" class="btn soft" onclick="openAbout()" aria-label="Proqram haqqında">ℹ️</button>');
+</script>
+<script>
+function askSubject() {
+  sheet('Fənninizi seçin', `<p class="text-sm">Bu seçim sonradan dəyişmir.</p>
+    <select id="my-subject" class="input"><option>Riyaziyyat</option><option>Azərbaycan dili</option><option>İngilis dili</option><option>Tarix</option><option>Fizika</option><option>Kimya</option><option>Biologiya</option><option>Coğrafiya</option><option>İnformatika</option></select>
+    <button type="button" class="btn green" onclick="saveSubject()">Yadda saxla</button>`);
+}
+async function saveSubject() {
+  const subject = $('my-subject').value;
+  try {
+    await db.collection('profiles').doc(me.uid).update({ subject });
+    profile.subject = subject;
+    document.querySelector('.sheet').remove();
+    renderPanel();
+  } catch (e) {
+    toast(friendly(e), 'error');
+  }
+}
 </script>
 </body>
 </html>
