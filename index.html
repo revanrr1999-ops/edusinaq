@@ -243,6 +243,10 @@ const firebaseConfig = {
   measurementId: "G-CTNMKDEBNH"
 };
 
+// Öz Supabase layihə ünvanınızı yazın (Supabase → Project Settings → API)
+const SUPABASE_URL = "https://xecgjhybyekcrhypnrby.supabase.co";
+const MEDIA_URL = `${SUPABASE_URL}/functions/v1/edusinaq-media`;
+
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth(), db = firebase.firestore();
 
@@ -275,6 +279,79 @@ function getResultScores(r) {
   const maxScore = r.maxScore !== undefined ? roundPts(r.maxScore) : (Number(r.total) || 0);
   const score = r.score !== undefined ? roundPts(r.score) : (Number(r.correct) || 0);
   return { score, maxScore };
+}
+
+// ---------- Supabase fayl əməliyyatları ----------
+const FILE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf' };
+const urlCache = {};
+
+async function mediaCall(action, body, headers = {}) {
+  const token = await me.getIdToken();
+  const res = await fetch(MEDIA_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'x-action': action, ...headers },
+    body
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Fayl xətası (${res.status})`);
+  return data;
+}
+
+function checkFile(file, imageOnly = false) {
+  if (!FILE_TYPES[file.type] || (imageOnly && file.type === 'application/pdf')) throw new Error('Bu fayl növü qəbul edilmir.');
+  if (!file.size || file.size > 10 * 1024 * 1024) throw new Error('Fayl boşdur və ya 10 MB-dan böyükdür.');
+}
+
+async function uploadFile(folder, file) {
+  checkFile(file, folder === 'questions');
+  const path = `${folder}/${me.uid}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.${FILE_TYPES[file.type]}`;
+  await mediaCall('upload', file, { 'Content-Type': file.type, 'x-file-path': path });
+  return path;
+}
+
+async function removeFiles(paths) {
+  for (const path of paths) {
+    if (!path || path.split('/')[1] !== me.uid) continue;
+    try { await mediaCall('delete', JSON.stringify({ path }), { 'Content-Type': 'application/json' }); }
+    catch (e) { console.warn('Fayl silinmədi:', path, e); }
+  }
+}
+
+async function signedUrl(path) {
+  const hit = urlCache[path];
+  if (hit && Date.now() < hit.until) return hit.url;
+  const data = await mediaCall('sign', JSON.stringify({ path }), { 'Content-Type': 'application/json' });
+  urlCache[path] = { url: data.signedUrl, until: Date.now() + 50 * 60 * 1000 };
+  return data.signedUrl;
+}
+
+async function openFile(path) {
+  const w = window.open('', '_blank'); // popup bloklanmasın deyə əvvəlcə açılır
+  try {
+    const url = await signedUrl(path);
+    if (w) w.location.href = url; else location.href = url;
+  } catch (e) { if (w) w.close(); toast(friendly(e), 'error'); }
+}
+
+function loadImages(root) {
+  root.querySelectorAll('img[data-path]').forEach(async img => {
+    try { img.src = await signedUrl(img.dataset.path); }
+    catch (e) { img.alt = 'Şəkil yüklənmədi'; }
+  });
+}
+
+function questionImage(q) {
+  return q.imagePath ? `<img data-path="${esc(q.imagePath)}" alt="Sual şəkli" class="max-h-72 max-w-full rounded-xl mb-4">` : '';
+}
+
+async function uploadQuestionImages(qs, uploaded) {
+  for (const q of qs) {
+    if (q.file) {
+      q.imagePath = await uploadFile('questions', q.file);
+      uploaded.push(q.imagePath);
+    }
+    delete q.file;
+  }
 }
 
 function toast(msg, type = 'info') {
@@ -506,6 +583,7 @@ function renderPanel(keepFocus = false) {
           </summary>
           <div class="px-5 pb-5 pt-1 border-t border-slate-100">
             <p class="text-sm text-slate-700 mt-3 whitespace-pre-line leading-relaxed">${esc(l.content)}</p>
+            ${l.filePath ? `<button type="button" data-path="${esc(l.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft mt-3">📎 Əlavə faylı aç</button>` : ''}
           </div>
         </details>
         ${profile.role === 'teacher' ? `
@@ -686,6 +764,7 @@ function lessonForm() {
         <input id="lesson-grade" required class="input" placeholder="Sinif (məs: 9-cu sinif)">
       </div>
       <textarea id="lesson-content" required rows="4" class="input" placeholder="Dərs mətni"></textarea>
+      <label class="block text-xs font-bold">Fayl (şəkil və ya PDF, istəyə bağlı)<input id="lesson-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
       <button class="btn green">+ Dərsi paylaş</button>
     </form>
   </div>`;
@@ -704,6 +783,7 @@ function editLesson(id) {
       <input id="lesson-edit-title" required class="input" value="${esc(l.title)}" placeholder="Mövzu adı">
       <input id="lesson-edit-grade" required class="input" value="${esc(l.grade)}" placeholder="Sinif">
       <textarea id="lesson-edit-content" required rows="6" class="input">${esc(l.content)}</textarea>
+      <label class="block text-xs font-bold">${l.filePath ? 'Faylı dəyiş' : 'Fayl əlavə et'}<input id="lesson-edit-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
       <div class="flex flex-wrap gap-2">
         <button class="btn green">Dəyişiklikləri yadda saxla</button>
         <button type="button" onclick="setTab('lessons')" class="btn soft">Ləğv et</button>
@@ -714,17 +794,28 @@ function editLesson(id) {
 
 async function saveLessonEdit(e, id) {
   e.preventDefault();
+  const btn = e.submitter;
+  const old = lessons.find(v => v.id === id)?.filePath;
+  const file = $('lesson-edit-file').files[0];
+  const data = {
+    title: $('lesson-edit-title').value.trim(),
+    grade: $('lesson-edit-grade').value.trim(),
+    content: $('lesson-edit-content').value.trim(),
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  let uploaded = null;
+  if (btn) btn.disabled = true;
   try {
-    await db.collection('lessons').doc(id).update({
-      title: $('lesson-edit-title').value.trim(),
-      grade: $('lesson-edit-grade').value.trim(),
-      content: $('lesson-edit-content').value.trim(),
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    if (file) data.filePath = uploaded = await uploadFile('lessons', file);
+    await db.collection('lessons').doc(id).update(data);
+    if (uploaded && old) removeFiles([old]);
     toast('Dərs yeniləndi', 'success');
     setTab('lessons');
   } catch (err) {
+    removeFiles([uploaded]);
     toast(friendly(err), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -764,6 +855,8 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
       <button type="button" onclick="this.closest('.q-builder').remove();renumberQuestions();updateBuilderTotalPoints()" class="text-red-600 text-xs font-bold hover:underline">Sualı sil</button>
     </div>
     <textarea required class="input q-text" rows="2" placeholder="Sual mətni"></textarea>
+    <label class="block text-xs font-bold">Sual şəkli (istəyə bağlı)<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="input q-file"></label>
+    ${q.imagePath ? `<div class="q-current text-xs">Şəkil əlavə olunub. <button type="button" onclick="this.closest('.q-builder').dataset.image='';this.parentElement.remove()" class="text-red-600 font-bold">Şəkli sil</button></div>` : ''}
     <div class="grid sm:grid-cols-2 gap-2">
       ${['A', 'B', 'C', 'D', 'E'].map(a => `<input required class="input q-opt" placeholder="${a} variantı">`).join('')}
     </div>
@@ -779,6 +872,7 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
         <input type="number" min="0.5" step="0.5" required class="input q-points max-w-[100px]" placeholder="1" oninput="updateBuilderTotalPoints()">
       </div>
     </div>`;
+  d.dataset.image = q.imagePath || '';
   d.querySelector('.q-text').value = q.text || '';
   d.querySelectorAll('.q-opt').forEach((el, i) => el.value = (q.options || [])[i] || '');
   d.querySelector('.q-correct').value = String(Number(q.correct) || 0);
@@ -830,72 +924,115 @@ function editExam(id) {
 }
 
 function collectQuestionsFromBuilder() {
-  return [...document.querySelectorAll('.q-builder')].map(b => ({
-    text: b.querySelector('.q-text').value.trim(),
-    options: [...b.querySelectorAll('.q-opt')].map(v => v.value.trim()),
-    correct: Number(b.querySelector('.q-correct').value),
-    points: qPoints({ points: b.querySelector('.q-points').value })
-  }));
+  return [...document.querySelectorAll('.q-builder')].map(b => {
+    const q = {
+      text: b.querySelector('.q-text').value.trim(),
+      options: [...b.querySelectorAll('.q-opt')].map(v => v.value.trim()),
+      correct: Number(b.querySelector('.q-correct').value),
+      points: qPoints({ points: b.querySelector('.q-points').value })
+    };
+    if (b.dataset.image) q.imagePath = b.dataset.image;
+    const file = b.querySelector('.q-file').files[0];
+    if (file) q.file = file;
+    return q;
+  });
 }
 
 async function saveExamEdit(e, id) {
   e.preventDefault();
+  const btn = e.submitter;
   const qs = collectQuestionsFromBuilder();
   if (!qs.length) { toast('Ən azı bir sual saxlayın.', 'error'); return; }
+  const oldPaths = (exams.find(v => v.id === id)?.questions || []).map(q => q.imagePath).filter(Boolean);
+  const data = {
+    title: $('exam-edit-title').value.trim(),
+    grade: $('exam-edit-grade').value.trim(),
+    duration: Number($('exam-edit-duration').value),
+    questions: qs,
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  const uploaded = [];
+  if (btn) btn.disabled = true;
   try {
-    await db.collection('exams').doc(id).update({
-      title: $('exam-edit-title').value.trim(),
-      grade: $('exam-edit-grade').value.trim(),
-      duration: Number($('exam-edit-duration').value),
-      questions: qs,
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
+    await uploadQuestionImages(qs, uploaded);
+    await db.collection('exams').doc(id).update(data);
+    removeFiles(oldPaths.filter(p => !qs.some(q => q.imagePath === p)));
     toast('Sınaq uğurla yeniləndi.', 'success');
     setTab('exams');
-  } catch (err) { toast(friendly(err), 'error'); }
+  } catch (err) {
+    removeFiles(uploaded);
+    toast(friendly(err), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function addLesson(e) {
   e.preventDefault();
+  const form = e.target, btn = e.submitter;
+  const file = $('lesson-file').files[0];
+  const data = {
+    title: $('lesson-title').value.trim(),
+    grade: $('lesson-grade').value.trim(),
+    content: $('lesson-content').value.trim(),
+    teacherId: me.uid,
+    teacherName: profile.name,
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  let uploaded = null;
+  if (btn) btn.disabled = true;
   try {
-    await db.collection('lessons').add({
-      title: $('lesson-title').value.trim(),
-      grade: $('lesson-grade').value.trim(),
-      content: $('lesson-content').value.trim(),
-      teacherId: me.uid,
-      teacherName: profile.name,
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    e.target.reset();
+    if (file) data.filePath = uploaded = await uploadFile('lessons', file);
+    await db.collection('lessons').add(data);
+    form.reset();
     toast('Dərs paylaşıldı', 'success');
-  } catch (err) { toast(friendly(err), 'error'); }
+  } catch (err) {
+    removeFiles([uploaded]);
+    toast(friendly(err), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function addExam(e) {
   e.preventDefault();
+  const form = e.target, btn = e.submitter;
   const qs = collectQuestionsFromBuilder();
   if (!qs.length) return toast('Ən azı bir sual əlavə edin', 'error');
+  const data = {
+    title: $('exam-new-title').value.trim(),
+    grade: $('exam-new-grade').value.trim(),
+    duration: Number($('exam-new-duration').value),
+    questions: qs,
+    teacherId: me.uid,
+    teacherName: profile.name,
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  const uploaded = [];
+  if (btn) btn.disabled = true;
   try {
-    await db.collection('exams').add({
-      title: $('exam-new-title').value.trim(),
-      grade: $('exam-new-grade').value.trim(),
-      duration: Number($('exam-new-duration').value),
-      questions: qs,
-      teacherId: me.uid,
-      teacherName: profile.name,
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    e.target.reset();
-    $('builder').innerHTML = '';
+    await uploadQuestionImages(qs, uploaded);
+    await db.collection('exams').add(data);
+    form.reset();
+    const builder = form.querySelector('#builder');
+    if (builder) builder.innerHTML = '';
     updateBuilderTotalPoints();
     toast('Sınaq yaradıldı', 'success');
-  } catch (err) { toast(friendly(err), 'error'); }
+  } catch (err) {
+    removeFiles(uploaded);
+    toast(friendly(err), 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function deleteDoc(col, id) {
   if (!confirm('Silmək istədiyinizə əminsiniz?')) return;
+  const item = (col === 'lessons' ? lessons : exams).find(v => v.id === id);
+  const files = col === 'lessons' ? [item?.filePath] : (item?.questions || []).map(q => q.imagePath);
   try {
     await db.collection(col).doc(id).delete();
+    removeFiles(files);
     toast('Uğurla silindi', 'success');
   } catch (e) { toast(friendly(e), 'error'); }
 }
@@ -951,12 +1088,15 @@ function renderQuestion() {
       <span class="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold">⭐ ${pts} bal</span>
     </div>
     <h3 class="text-lg font-bold text-slate-900 mb-5 leading-snug">${esc(q.text)}</h3>
+    ${questionImage(q)}
     <div class="space-y-3">
       ${q.options.map((o, i) => `
         <button onclick="chooseAnswer(${i})" class="w-full text-left p-4 rounded-xl border-2 transition ${examAnswers[examPos] === i ? 'border-quizYellow bg-yellow-50 font-semibold' : 'border-slate-200 hover:bg-slate-50'}">
           <b class="mr-2 text-slate-700">${'ABCDE'[i]}.</b>${esc(o)}
         </button>`).join('')}
     </div>`;
+
+  loadImages($('exam-question'));
 
   $('exam-nav').innerHTML = questions.map((_, i) => `
     <button onclick="goQuestion(${i})" aria-label="${i + 1}-ci sual"
@@ -1098,6 +1238,7 @@ function reviewResult(resultId) {
         <div class="font-bold text-sm text-slate-900">${i + 1}. ${esc(q.text)}</div>
         <span class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ${isCorrect ? 'bg-green-200 text-green-900' : 'bg-red-200 text-red-900'}">${isCorrect ? `+${pts}` : '0'} / ${pts} bal</span>
       </div>
+      ${questionImage(q)}
       <div class="text-xs font-semibold ${isCorrect ? 'text-green-700' : 'text-red-600'}">
         Sizin cavab: ${isEmpty ? 'Boş buraxılıb' : `${'ABCDE'[userAns]}) ${esc(q.options[userAns])}`}
       </div>
@@ -1118,6 +1259,7 @@ function reviewResult(resultId) {
         <div class="p-5 overflow-y-auto space-y-3">${bodyHtml}</div>
       </div>
     </div>`);
+  loadImages($('review-modal'));
 }
 
 async function clearAllResults() {
