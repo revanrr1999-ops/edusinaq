@@ -754,7 +754,7 @@ function renderPanel(keepFocus = false) {
 
   if (tab === 'lessons') {
     const filtered = lessons.filter(l =>
-      (!subjectFilter || l.subject === subjectFilter) && (!searchQuery ||
+      forMe(l) && (!subjectFilter || l.subject === subjectFilter) && (!searchQuery ||
       (l.title || '').toLowerCase().includes(searchQuery) ||
       (l.grade || '').toLowerCase().includes(searchQuery) ||
       (l.content || '').toLowerCase().includes(searchQuery))
@@ -805,7 +805,7 @@ function renderPanel(keepFocus = false) {
     });
 
     const filtered = exams.filter(x =>
-      (!subjectFilter || x.subject === subjectFilter) && (!searchQuery ||
+      forMe(x) && (!subjectFilter || x.subject === subjectFilter) && (!searchQuery ||
       (x.title || '').toLowerCase().includes(searchQuery) ||
       (x.grade || '').toLowerCase().includes(searchQuery))
     );
@@ -825,12 +825,14 @@ function renderPanel(keepFocus = false) {
           <h3 class="font-extrabold text-lg mt-2">${esc(x.title)}</h3>
           <p class="text-xs font-bold text-blue-700">${esc(x.subject || '')}</p>
           <p class="text-sm text-slate-600 mt-1">${esc(x.grade || 'Bütün şagirdlər')}</p>
+          ${x.deadline || x.attempts ? `<p class="text-xs font-semibold text-amber-600">${x.deadline ? 'Son tarix: ' + esc(x.deadline) : ''} ${x.attempts ? '• Cəhd limiti: ' + Number(x.attempts) : ''}</p>` : ''}
         </div>
         <div class="mt-4 pt-3 border-t border-slate-100">
           ${profile.role === 'student'
             ? `<button onclick="beginExam('${x.id}')" class="btn green w-full sm:w-auto">${prev ? 'Yenidən işlə' : 'Sınağa başla →'}</button>`
             : `<div class="flex flex-wrap gap-2">
                 <button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button>
+                <button onclick="showStats('${x.id}')" class="btn soft">📊 Statistika</button>
                 <button onclick="deleteDoc('exams','${x.id}')" class="btn danger">Sil</button>
               </div>`}
         </div>
@@ -1028,10 +1030,15 @@ function examForm() {
         <input id="exam-new-grade" class="input" placeholder="Sinif (istəyə bağlı)">
         <input id="exam-new-duration" type="number" min="1" max="180" value="15" required class="input" placeholder="Dəqiqə">
       </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="text-xs font-bold">Cəhd limiti (0 = limitsiz)<input id="exam-new-attempts" type="number" min="0" value="0" class="input"></label>
+        <label class="text-xs font-bold">Son tarix (istəyə bağlı)<input id="exam-new-deadline" type="date" class="input"></label>
+      </div>
       <div id="builder" class="space-y-4"></div>
       <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
       <div class="flex flex-wrap gap-2 pt-1">
         <button type="button" onclick="addQuestionField()" class="btn bg-quizBadgeBg text-quizBadgeText hover:bg-blue-200">+ Sual əlavə et</button>
+        <button type="button" onclick="openBulk()" class="btn soft">📋 Toplu əlavə et</button>
         <button class="btn green">Sınağı yadda saxla</button>
       </div>
     </form>
@@ -1107,10 +1114,15 @@ function editExam(id) {
         <input id="exam-edit-grade" class="input" placeholder="Sinif">
         <input id="exam-edit-duration" type="number" min="1" max="180" required class="input" placeholder="Dəqiqə">
       </div>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="text-xs font-bold">Cəhd limiti (0 = limitsiz)<input id="exam-edit-attempts" type="number" min="0" value="0" class="input"></label>
+        <label class="text-xs font-bold">Son tarix (istəyə bağlı)<input id="exam-edit-deadline" type="date" class="input"></label>
+      </div>
       <div id="builder" class="space-y-4"></div>
       <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
       <div class="flex flex-wrap gap-2 pt-2">
         <button type="button" onclick="addQuestionField()" class="btn bg-quizBadgeBg text-quizBadgeText">+ Sual əlavə et</button>
+        <button type="button" onclick="openBulk()" class="btn soft">📋 Toplu əlavə et</button>
         <button class="btn green">Dəyişiklikləri yadda saxla</button>
         <button type="button" onclick="setTab('exams')" class="btn soft">Ləğv et</button>
       </div>
@@ -1120,6 +1132,8 @@ function editExam(id) {
   $('exam-edit-grade').value = x.grade || '';
   $('exam-edit-subject').value = x.subject || '';
   $('exam-edit-duration').value = x.duration || 15;
+  $('exam-edit-attempts').value = x.attempts || 0;
+  $('exam-edit-deadline').value = x.deadline || '';
   (x.questions || []).forEach(q => makeQuestionField(q));
   if (!(x.questions || []).length) makeQuestionField();
 }
@@ -1150,6 +1164,8 @@ async function saveExamEdit(e, id) {
     subject: $('exam-edit-subject').value.trim(),
     grade: $('exam-edit-grade').value.trim(),
     duration: Number($('exam-edit-duration').value),
+    attempts: Number($('exam-edit-attempts').value) || 0,
+    deadline: $('exam-edit-deadline').value,
     questions: qs,
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
@@ -1208,6 +1224,8 @@ async function addExam(e) {
     subject: $('exam-new-subject').value.trim(),
     grade: $('exam-new-grade').value.trim(),
     duration: Number($('exam-new-duration').value),
+    attempts: Number($('exam-new-attempts').value) || 0,
+    deadline: $('exam-new-deadline').value,
     questions: qs,
     teacherId: me.uid,
     teacherName: profile.name,
@@ -1261,7 +1279,12 @@ function beginExam(id) {
     toast('Bu sınaqda sual tapılmadı.', 'error');
     return;
   }
-  questions = examDoc.questions;
+  if (examDoc.deadline && new Date(examDoc.deadline + 'T23:59:59') < new Date()) return toast('Bu sınağın vaxtı bitib.', 'error');
+  if (examDoc.attempts && attemptsUsed(id) >= examDoc.attempts) return toast('Cəhd limiti dolub.', 'error');
+  questions = shuffled(examDoc.questions.map((q, i) => {
+    const map = shuffled((q.options || []).map((_, k) => k));
+    return { ...q, _i: i, _map: map, options: map.map(k => q.options[k]), correct: map.indexOf(Number(q.correct)) };
+  }));
   examAnswers = {};
   examPos = 0;
   examSeconds = (Number(examDoc.duration) || 15) * 60;
@@ -1374,7 +1397,7 @@ async function submitExam() {
       score,
       maxScore,
       percent,
-      answers: examAnswers,
+      answers: originalAnswers(),
       dateText: new Date().toLocaleString('az-AZ'),
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     });
@@ -1640,6 +1663,79 @@ document.addEventListener('change', async e => {
   editedInputs.add(input);
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }, true);
+</script>
+<script>
+// Yeni funksiyalar
+function shuffled(a) {
+  const r = [...a];
+  for (let i = r.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [r[i], r[j]] = [r[j], r[i]]; }
+  return r;
+}
+function originalAnswers() {
+  const out = {};
+  questions.forEach((q, i) => { if (examAnswers[i] !== undefined) out[q._i] = q._map[examAnswers[i]]; });
+  return out;
+}
+const attemptsUsed = id => results.filter(r => r.studentId === me.uid && r.examId === id).length;
+function forMe(item) {
+  if (profile.role === 'teacher') return true;
+  const num = v => (String(v || '').match(/\d+/) || [])[0];
+  const mine = num(profile.grade), theirs = num(item.grade);
+  return !mine || !theirs || mine === theirs;
+}
+function sheet(title, body) {
+  document.body.insertAdjacentHTML('beforeend', `<div class="sheet fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl p-5 w-full max-w-lg max-h-[85vh] overflow-y-auto space-y-3">
+      <div class="flex justify-between items-center gap-2"><h3 class="font-extrabold">${title}</h3>
+      <button type="button" class="btn soft" onclick="this.closest('.sheet').remove()">Bağla</button></div>${body}</div></div>`);
+}
+function showStats(id) {
+  const ex = exams.find(x => x.id === id), list = results.filter(r => r.examId === id);
+  const best = {};
+  list.forEach(r => { if (!best[r.studentId] || r.percent > best[r.studentId].percent) best[r.studentId] = r; });
+  const top = Object.values(best).sort((a, b) => b.percent - a.percent).slice(0, 10);
+  const wrong = (ex.questions || []).map((q, i) => ({ q, i, n: list.filter(r => (r.answers || {})[i] !== Number(q.correct)).length }))
+    .sort((a, b) => b.n - a.n).slice(0, 5);
+  sheet(esc(ex.title), !list.length ? '<p class="text-sm">Hələ nəticə yoxdur.</p>' : `
+    <b class="block">🏆 Reytinq</b>
+    ${top.map((r, i) => `<div class="flex justify-between text-sm border-b border-slate-100 py-1"><span>${i + 1}. ${esc(r.studentName)} (${esc(r.studentGrade)})</span><b>${Number(r.percent)}%</b></div>`).join('')}
+    <b class="block pt-2">❗ Ən çox səhv edilən suallar</b>
+    ${wrong.map(w => `<div class="text-sm">${w.i + 1}. ${esc(w.q.text)} <b class="text-red-600">${w.n}/${list.length} səhv</b></div>`).join('')}
+    <p class="text-xs text-slate-500">Sınaq redaktə olunubsa, köhnə nəticələrin təhlili dəqiq olmaya bilər.</p>`);
+}
+function openBulk() {
+  sheet('Toplu sual əlavə et', `
+    <p class="text-xs text-slate-600">Hər sualda 5 variant olsun, düzgün cavabın qarşısına * qoyun, suallar arasında boş sətir buraxın.</p>
+    <textarea id="bulk-text" rows="10" class="input" placeholder="2+2 neçədir?&#10;A) 3&#10;*B) 4&#10;C) 5&#10;D) 6&#10;E) 7"></textarea>
+    <button type="button" class="btn green" onclick="addBulk()">Əlavə et</button>`);
+}
+function addBulk() {
+  const blocks = $('bulk-text').value.replace(/\r/g, '').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
+  const list = [];
+  for (let n = 0; n < blocks.length; n++) {
+    const lines = blocks[n].split('\n').map(l => l.trim());
+    const first = lines.findIndex(l => /^\*?\s*A\s*[).]/i.test(l));
+    const opts = first > 0 ? lines.slice(first) : [];
+    // * variantın əvvəlində və ya sonunda ola bilər
+    const marked = opts.map(l => /^\*|^[A-E]\s*[).]\s*\*|\*$/i.test(l));
+    if (opts.length !== 5 || marked.filter(Boolean).length !== 1)
+      return toast(`${n + 1}-ci sualda 5 variant və bir * olmalıdır.`, 'error');
+    list.push({
+      text: lines.slice(0, first).join('\n').replace(/^\d+\s*[.)](?!\d)\s*/, ''),
+      options: opts.map(l => l.replace(/^\*?\s*[A-E]\s*[).]\s*/i, '').replace(/^\*\s*|\s*\*$/g, '')),
+      correct: marked.indexOf(true), points: 1
+    });
+  }
+  if (!list.length) return toast('Sual yazın.', 'error');
+  // boş qalan ilk sual xanasını silirik
+  document.querySelectorAll('.q-builder').forEach(b => {
+    if (!b.querySelector('.q-text').value.trim() && [...b.querySelectorAll('.q-opt')].every(o => !o.value.trim())) b.remove();
+  });
+  list.forEach(q => makeQuestionField(q));
+  updateBuilderTotalPoints();
+  document.querySelector('.sheet').remove();
+  toast(list.length + ' sual əlavə edildi.', 'success');
+}
 </script>
 </body>
 </html>
