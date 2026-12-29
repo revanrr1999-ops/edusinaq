@@ -1518,5 +1518,128 @@ function exportResultsCSV() {
   a.click();
 }
 </script>
+<script>
+// Şəkil redaktoru
+function openImageEditor(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onerror = () => { URL.revokeObjectURL(url); reject(); };
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const box = document.createElement('div');
+      box.className = 'fixed inset-0 z-[200] bg-slate-900 flex flex-col p-3 gap-2';
+      box.innerHTML = `
+        <div class="text-center text-white text-xs font-semibold">Kəsmək üçün barmağınızı şəklin üzərində çəkib buraxın</div>
+        <div class="flex-1 min-h-0 flex items-center justify-center">
+          <canvas style="max-width:100%;max-height:100%;touch-action:none"></canvas>
+        </div>
+        <div class="flex flex-wrap justify-center gap-2">
+          ${[['crop','✂️ Kəs'],['pen','✏️ Qələm'],['rotate','🔄 Fırlat'],['light','☀️ İşıqlı'],['dim','🌙 Tünd'],['undo','↩️ Geri']]
+            .map(([a, t]) => `<button type="button" data-a="${a}" class="btn soft">${t}</button>`).join('')}
+          <select class="btn soft" aria-label="Qələm rəngi"><option value="#dc2626">Qırmızı</option><option value="#111827">Qara</option><option value="#ffffff">Ağ (sil)</option><option value="#2563eb">Mavi</option></select>
+        </div>
+        <div class="flex justify-center gap-2">
+          <button type="button" data-a="cancel" class="btn danger">Ləğv et</button>
+          <button type="button" data-a="save" class="btn green">Hazırdır ✓</button>
+        </div>`;
+      document.body.appendChild(box);
+      const c = box.querySelector('canvas'), x = c.getContext('2d'), color = box.querySelector('select');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(img, 0, 0, c.width, c.height);
+      const history = [];
+      let mode = 'crop', start = null, before = null, rect = null;
+      const copy = () => { const n = document.createElement('canvas'); n.width = c.width; n.height = c.height; n.getContext('2d').drawImage(c, 0, 0); return n; };
+      const put = n => { c.width = n.width; c.height = n.height; x.drawImage(n, 0, 0); };
+      const clearSelection = () => { if (rect && before) put(before); rect = null; };
+      const mark = () => box.querySelectorAll('[data-a]').forEach(b => {
+        if (b.dataset.a === 'crop' || b.dataset.a === 'pen') b.style.outline = b.dataset.a === mode ? '3px solid #60a5fa' : '';
+      });
+      const pos = e => { const r = c.getBoundingClientRect(); return [
+        Math.max(0, Math.min(c.width, (e.clientX - r.left) * c.width / r.width)),
+        Math.max(0, Math.min(c.height, (e.clientY - r.top) * c.height / r.height))]; };
+      c.onpointerdown = e => {
+        clearSelection();
+        c.setPointerCapture(e.pointerId);
+        start = pos(e); before = copy();
+        if (mode === 'pen') history.push(before);
+        x.beginPath(); x.moveTo(...start);
+      };
+      c.onpointermove = e => {
+        if (!start) return;
+        const [a, b] = pos(e);
+        if (mode === 'pen') {
+          x.strokeStyle = color.value; x.lineCap = x.lineJoin = 'round';
+          x.lineWidth = Math.max(4, c.width / (color.value === '#ffffff' ? 25 : 120));
+          x.lineTo(a, b); x.stroke();
+        } else {
+          x.drawImage(before, 0, 0);
+          rect = [Math.min(start[0], a), Math.min(start[1], b), Math.abs(a - start[0]), Math.abs(b - start[1])];
+          x.strokeStyle = '#22c55e'; x.lineWidth = Math.max(3, c.width / 150); x.strokeRect(...rect);
+        }
+      };
+      // barmaq buraxılan kimi kəsilir
+      c.onpointerup = () => {
+        start = null;
+        if (mode !== 'crop' || !rect) return;
+        const [l, t, w, h] = rect.map(Math.round);
+        put(before); rect = null;
+        if (w < 20 || h < 20) return;
+        history.push(before);
+        c.width = w; c.height = h; x.drawImage(before, l, t, w, h, 0, 0, w, h);
+      };
+      c.onpointercancel = () => { clearSelection(); start = null; };
+      const done = result => { box.remove(); resolve(result); };
+      box.onclick = e => {
+        const a = e.target.dataset.a;
+        if (!a) return;
+        if (a === 'crop') { mode = 'crop'; return mark(); }
+        clearSelection();
+        if (a === 'pen') { mode = 'pen'; mark(); }
+        if (a === 'undo' && history.length) put(history.pop());
+        if (a === 'rotate') {
+          const src = copy(); history.push(src);
+          c.width = src.height; c.height = src.width;
+          x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(src, 0, 0); x.setTransform(1, 0, 0, 1, 0, 0);
+        }
+        if (a === 'light' || a === 'dim') {
+          history.push(copy());
+          x.fillStyle = a === 'light' ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.12)';
+          x.fillRect(0, 0, c.width, c.height);
+        }
+        if (a === 'cancel') done(null);
+        if (a === 'save') c.toBlob(b => done(new File([b], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' })), 'image/jpeg', .88);
+      };
+      mark();
+    };
+    img.src = url;
+  });
+}
+
+const editedInputs = new WeakSet();
+document.addEventListener('change', async e => {
+  const input = e.target;
+  if (!input.matches('.q-file, #lesson-file, #lesson-edit-file')) return;
+  if (editedInputs.delete(input)) return;
+  const file = input.files[0];
+  if (!file || !/^image\/(jpeg|png|webp)$/.test(file.type)) return;
+  e.stopPropagation();
+  try {
+    const result = await openImageEditor(file);
+    if (result) {
+      const dt = new DataTransfer();
+      dt.items.add(result);
+      input.files = dt.files;
+    } else {
+      input.value = '';
+    }
+  } catch (_) {
+    toast('Redaktor açılmadı, şəkil olduğu kimi əlavə ediləcək.', 'error');
+  }
+  editedInputs.add(input);
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}, true);
+</script>
 </body>
 </html>
