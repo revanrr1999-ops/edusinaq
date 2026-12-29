@@ -354,6 +354,30 @@ async function uploadQuestionImages(qs, uploaded) {
   }
 }
 
+// ---------- Təsdiq pəncərəsi ----------
+let closeConfirm = null;
+
+function askConfirm(message, { title = 'Təsdiq edin', okText = 'Bəli', danger = false } = {}) {
+  if (closeConfirm) closeConfirm(false);
+  return new Promise(resolve => {
+    const el = document.createElement('div');
+    el.className = 'fixed inset-0 z-[110] bg-slate-900/60 flex items-center justify-center p-4 fade-in';
+    el.innerHTML = `
+      <div role="dialog" aria-modal="true" class="bg-white rounded-3xl shadow-2xl w-full max-w-sm p-6 text-center">
+        <h2 class="text-xl font-extrabold">${esc(title)}</h2>
+        <p class="text-sm text-slate-600 mt-2 leading-relaxed">${esc(message)}</p>
+        <div class="grid grid-cols-2 gap-2 mt-6">
+          <button type="button" data-no class="btn soft !py-3">Ləğv et</button>
+          <button type="button" data-ok class="btn ${danger ? 'danger' : 'green'} !py-3">${esc(okText)}</button>
+        </div>
+      </div>`;
+    closeConfirm = answer => { el.remove(); closeConfirm = null; resolve(answer); };
+    el.querySelector('[data-no]').onclick = () => closeConfirm(false);
+    el.querySelector('[data-ok]').onclick = () => closeConfirm(true);
+    document.body.appendChild(el);
+  });
+}
+
 function toast(msg, type = 'info') {
   const colors = { info: 'bg-slate-900', success: 'bg-green-700', error: 'bg-red-600' };
   const el = document.createElement('div');
@@ -1027,7 +1051,7 @@ async function addExam(e) {
 }
 
 async function deleteDoc(col, id) {
-  if (!confirm('Silmək istədiyinizə əminsiniz?')) return;
+  if (!await askConfirm('Silmək istədiyinizə əminsiniz?', { title: 'Silinsin?', okText: 'Sil', danger: true })) return;
   const item = (col === 'lessons' ? lessons : exams).find(v => v.id === id);
   const files = col === 'lessons' ? [item?.filePath] : (item?.questions || []).map(q => q.imagePath);
   try {
@@ -1113,8 +1137,9 @@ function renderQuestion() {
 function chooseAnswer(i) { examAnswers[examPos] = i; renderQuestion(); }
 function goQuestion(i) { if (i >= 0 && i < questions.length) { examPos = i; renderQuestion(); } }
 
-function exitExam() {
-  if (confirm('Sınaqdan çıxmaq istəyirsiniz? Cavablar göndərilməyəcək.')) {
+async function exitExam() {
+  const ok = await askConfirm('Cavablarınız göndərilməyəcək.', { title: 'Sınaqdan çıxılsın?', okText: 'Çıx', danger: true });
+  if (ok && !examSubmitting) {
     clearInterval(examTimer);
     $('exam-screen').classList.add('hidden');
     $('exam-screen').classList.remove('flex');
@@ -1122,18 +1147,19 @@ function exitExam() {
   }
 }
 
-function confirmSubmitExam() {
+async function confirmSubmitExam() {
   const emptyCount = questions.length - Object.keys(examAnswers).length;
   const msg = emptyCount > 0
     ? `${emptyCount} sual boş qalıb. Sınağı bitirmək istədiyinizə əminsiniz?`
     : 'Sınağı bitirib cavabları təsdiqləmək istəyirsiniz?';
-  if (confirm(msg)) submitExam();
+  if (await askConfirm(msg, { title: 'Sınaq bitirilsin?', okText: 'Bitir' })) submitExam();
 }
 
 async function submitExam() {
   if (examSubmitting) return;
   examSubmitting = true;
   clearInterval(examTimer);
+  if (closeConfirm) closeConfirm(false);
 
   let correct = 0;
   let score = 0;
@@ -1271,7 +1297,7 @@ async function clearAllResults() {
     toast('Silinəcək nəticə yoxdur.');
     return;
   }
-  if (!confirm(`Bütün ${results.length} nəticə silinsin? Bu əməliyyat geri qaytarılmır.`)) return;
+  if (!await askConfirm(`Bütün ${results.length} nəticə silinsin? Bu əməliyyat geri qaytarılmır.`, { title: 'Nəticələr silinsin?', okText: 'Sil', danger: true })) return;
   try {
     const docs = await db.collection('results').get();
     const allDocs = docs.docs;
