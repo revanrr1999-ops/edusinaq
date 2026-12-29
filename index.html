@@ -4949,7 +4949,7 @@ openCabinet = function () {
 const MAP_TYPES = ['Dünyanın fiziki xəritəsi', 'Dünyanın iqtisadi xəritəsi', 'Azərbaycanın fiziki xəritəsi', 'Azərbaycanın iqtisadi xəritəsi', 'Dünyanın boş xəritəsi', 'Azərbaycanın boş xəritəsi'];
 let lastMapFile = null;
 
-const pointMarker = p => `<span aria-label="İşarələnmiş nöqtə" style="position:absolute;left:${Number(p.x)}%;top:${Number(p.y)}%;width:18px;height:18px;transform:translate(-50%,-50%);border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 0 0 2px #111;pointer-events:none"></span>`;
+const pointMarker = p => `<span aria-label="İşarələnmiş nöqtə" style="position:absolute;left:${Number(p.x)}%;top:${Number(p.y)}%;width:9px;height:9px;transform:translate(-50%,-50%);border-radius:50%;background:#dc2626;border:1.5px solid #fff;box-shadow:0 0 0 1px #111;pointer-events:none"></span>`;
 
 const plainQuestionImage = questionImage;
 questionImage = function (q) {
