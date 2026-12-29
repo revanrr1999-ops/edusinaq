@@ -2766,7 +2766,7 @@ function endDuel(reason) {
 let blitz = null, blitzTimer = null;
 
 function startBlitzGame() {
-  const pool = duelPool().slice(0, 10);
+  const pool = duelPool().filter(q => !q.point).slice(0, 10);
   if (!pool.length) return toast('Oyun üçün variantlı sual tapılmadı.', 'error');
   document.querySelectorAll('.sheet').forEach(s => s.remove());
   blitz = { list: pool, pos: 0, right: 0, time: 5 };
@@ -4941,6 +4941,128 @@ openCabinet = function () {
   if (!isAdmin || !sheets.length) return;
   sheets[sheets.length - 1].firstElementChild.insertAdjacentHTML('beforeend',
     '<button type="button" class="btn soft w-full" onclick="openFeedbackList()">💬 Rəylər və təkliflər</button>');
+};
+</script>
+
+<script>
+// ---------- Coğrafiya: xəritədə nöqtə sualları ----------
+const MAP_TYPES = ['Dünyanın fiziki xəritəsi', 'Dünyanın iqtisadi xəritəsi', 'Azərbaycanın fiziki xəritəsi', 'Azərbaycanın iqtisadi xəritəsi', 'Dünyanın boş xəritəsi', 'Azərbaycanın boş xəritəsi'];
+let lastMapFile = null;
+
+const pointMarker = p => `<span aria-label="İşarələnmiş nöqtə" style="position:absolute;left:${Number(p.x)}%;top:${Number(p.y)}%;width:18px;height:18px;transform:translate(-50%,-50%);border-radius:50%;background:#dc2626;border:3px solid #fff;box-shadow:0 0 0 2px #111;pointer-events:none"></span>`;
+
+const plainQuestionImage = questionImage;
+questionImage = function (q) {
+  if (!q.point || !q.imagePath) return plainQuestionImage(q);
+  return `<div class="mb-4"><div style="position:relative;display:inline-block;max-width:100%">
+    <img data-path="${esc(q.imagePath)}" alt="Xəritə" class="rounded-xl" style="display:block;max-width:100%">${pointMarker(q.point)}</div></div>`;
+};
+
+const baseMakeQuestionField = makeQuestionField;
+makeQuestionField = function (...args) {
+  const d = baseMakeQuestionField(...args);
+  const subject = ($('exam-new-subject') || $('exam-edit-subject'))?.value;
+  const q = args[0];
+  if (q?.point) d.dataset.point = JSON.stringify(q.point);
+  if (subject !== 'Coğrafiya' || !(isAdmin || profile.subject === 'Coğrafiya')) return d;
+  d.querySelector('.q-file').closest('label').insertAdjacentHTML('beforebegin', `
+    <div class="rounded-xl border border-pink-200 bg-pink-50 p-3 space-y-2">
+      <b class="text-xs block">🗺 Xəritə sualı</b>
+      <select class="input q-map-type">${MAP_TYPES.map(t => `<option>${t}</option>`).join('')}</select>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn soft" onclick="chooseMap(this)">1. Xəritə şəkli seç</button>
+        <button type="button" class="btn soft" onclick="reuseMap(this)">Əvvəlki xəritə</button>
+        <button type="button" class="btn dark" onclick="openPointPicker(this.closest('.q-builder'))">2. 📍 Nöqtə qoy</button>
+      </div>
+      <div class="q-point-info text-xs font-bold text-green-700">${d.dataset.point ? '✅ Nöqtə qoyulub' : ''}</div>
+    </div>`);
+  // şəkil dəyişəndə köhnə nöqtənin yeri yanlış olar
+  d.querySelector('.q-file').addEventListener('change', e => {
+    lastMapFile = e.target.files[0] || lastMapFile;
+    setPoint(d, null);
+  });
+  return d;
+};
+
+function setPoint(d, point) {
+  if (point) d.dataset.point = JSON.stringify(point); else delete d.dataset.point;
+  const info = d.querySelector('.q-point-info');
+  if (info) info.textContent = point ? '✅ Nöqtə qoyulub' : '';
+}
+
+function chooseMap(btn) { btn.closest('.q-builder').querySelector('.q-file').click(); }
+
+function reuseMap(btn) {
+  if (!lastMapFile) return toast('Əvvəlcə bir xəritə şəkli seçin.', 'error');
+  const d = btn.closest('.q-builder'), dt = new DataTransfer();
+  dt.items.add(lastMapFile);
+  d.querySelector('.q-file').files = dt.files;
+  setPoint(d, null);
+  openPointPicker(d);
+}
+
+async function openPointPicker(d) {
+  const file = d.querySelector('.q-file').files[0];
+  if (!file && !d.dataset.image) return toast('Əvvəlcə xəritə şəkli seçin.', 'error');
+  let url;
+  try { url = file ? URL.createObjectURL(file) : await signedUrl(d.dataset.image); }
+  catch (e) { return toast(friendly(e), 'error'); }
+  let point = d.dataset.point ? JSON.parse(d.dataset.point) : null;
+  const type = d.querySelector('.q-type'), correct = d.querySelector('.q-correct'), options = d.querySelectorAll('.q-opt');
+  const current = type.value === 'choice' ? options[Number(correct.value)].value : d.querySelector('.q-answer').value;
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="point-picker" class="fixed inset-0 z-[150] bg-slate-900/70 flex items-center justify-center p-3">
+      <div class="bg-white rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 space-y-3">
+        <b class="block text-sm">Xəritədə yerə toxunun</b>
+        <div style="position:relative;display:inline-block;max-width:100%">
+          <img id="pp-img" src="${esc(url)}" alt="Xəritə" style="display:block;max-width:100%;cursor:crosshair">
+          <div id="pp-mark">${point ? pointMarker(point) : ''}</div>
+        </div>
+        <input id="pp-name" class="input" placeholder="Bu yerin adı (düzgün cavab)" value="${esc(current)}">
+        <select id="pp-form" class="input">
+          <option value="open">Açıq sual (şagird adını yazır)</option>
+          <option value="choice" ${type.value === 'choice' ? 'selected' : ''}>Variantlı sual</option>
+        </select>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" id="pp-cancel" class="btn soft">Ləğv et</button>
+          <button type="button" id="pp-ok" class="btn green">Hazırdır ✓</button>
+        </div>
+      </div>
+    </div>`);
+  const box = $('point-picker');
+  const close = () => { box.remove(); if (file) URL.revokeObjectURL(url); };
+  $('pp-img').onclick = e => {
+    const r = e.target.getBoundingClientRect();
+    const pct = v => Math.round(Math.max(0, Math.min(100, v)) * 100) / 100;
+    point = { x: pct((e.clientX - r.left) / r.width * 100), y: pct((e.clientY - r.top) / r.height * 100) };
+    $('pp-mark').innerHTML = pointMarker(point);
+  };
+  $('pp-cancel').onclick = close;
+  $('pp-ok').onclick = () => {
+    const name = $('pp-name').value.trim();
+    if (!point) return toast('Xəritədə nöqtə qoyun.', 'error');
+    if (!name) return toast('Yerin adını yazın.', 'error');
+    type.value = $('pp-form').value;
+    setQType(d);
+    applyTypePoints(d);
+    if (type.value === 'choice') options[Number(correct.value)].value = name;
+    else d.querySelector('.q-answer').value = name;
+    const text = d.querySelector('.q-text');
+    if (!text.value.trim()) text.value = `${d.querySelector('.q-map-type').value}: nöqtə ilə işarələnən yerin adı nədir?`;
+    setPoint(d, point);
+    close();
+    if (type.value === 'choice') toast('Qalan variantları da doldurun.');
+  };
+}
+
+const baseCollectQuestions = collectQuestionsFromBuilder;
+collectQuestionsFromBuilder = function () {
+  const builders = [...document.querySelectorAll('.q-builder')];
+  return baseCollectQuestions().map((q, i) => {
+    const point = builders[i].dataset.point;
+    if (point && (q.imagePath || q.file)) q.point = JSON.parse(point);
+    return q;
+  });
 };
 </script>
 
