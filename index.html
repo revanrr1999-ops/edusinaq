@@ -8,6 +8,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -399,6 +400,42 @@ function askConfirm(message, { title = 'Təsdiq edin', okText = 'Bəli', danger 
   });
 }
 
+// ---------- Telefon bildirişləri (push) ----------
+// Firebase → Project settings → Cloud Messaging → Web Push certificates → Key pair
+const VAPID_KEY = 'BCGvggD0zQxjye6naMFC_rfNehi4UL814_UDi4j6ft3Pnd1HyuJLbvmYvacnenhJVAHpPOJjD7bBWU6fELh6h8s';
+const PUSH_URL = `${SUPABASE_URL}/functions/v1/edusinaq-push`;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+async function pushCall(body) {
+  const res = await fetch(PUSH_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await me.getIdToken()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Xəta (${res.status})`);
+  return data;
+}
+
+async function registerPush() {
+  await navigator.serviceWorker.register('./firebase-messaging-sw.js');
+  const reg = await navigator.serviceWorker.ready;
+  const token = await firebase.messaging().getToken({ vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
+  if (!token) throw new Error('Bildiriş açarı alınmadı.');
+  await pushCall({ action: 'register', token });
+}
+
+async function enablePush(btn) {
+  if (!pushSupported()) return toast('Bu brauzer telefon bildirişini dəstəkləmir.', 'error');
+  btn.disabled = true;
+  try {
+    if (await Notification.requestPermission() !== 'granted') throw new Error('Bildirişə icazə verilmədi. Telefon ayarlarından icazə verin.');
+    await registerPush();
+    toast('Telefon bildirişləri açıldı', 'success');
+  } catch (e) { toast(e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
 // ---------- Bildirişlər ----------
 let notices = [], noticeListener = null;
 
@@ -448,6 +485,7 @@ function toggleNotices() {
           <button onclick="closeNotices()" class="btn soft !py-1.5 !px-3">Bağla</button>
         </div>
         <div class="overflow-y-auto p-4 space-y-3">
+          <button type="button" class="btn soft w-full" onclick="enablePush(this)">📲 Telefon bildirişlərini aç</button>
           ${isAdmin ? `
             <form onsubmit="sendNotice(event)" class="space-y-2 pb-3 border-b border-slate-100">
               <input id="notice-title" required maxlength="100" class="input" placeholder="Başlıq">
@@ -492,9 +530,14 @@ async function sendNotice(e) {
   const form = e.target, btn = e.submitter;
   if (btn) btn.disabled = true;
   try {
-    await addNotice('message', $('notice-title').value.trim(), $('notice-text').value.trim());
+    const title = $('notice-title').value.trim(), text = $('notice-text').value.trim();
+    await addNotice('message', title, text);
     form.reset();
     toast('Mesaj göndərildi', 'success');
+    try {
+      const { sent } = await pushCall({ action: 'push', title, text });
+      toast(`Telefona göndərildi: ${sent} cihaz`, 'success');
+    } catch (e) { toast('Telefon bildirişi getmədi: ' + e.message, 'error'); }
   } catch (err) { toast(friendly(err), 'error'); }
   finally { if (btn) btn.disabled = false; }
 }
@@ -652,6 +695,7 @@ auth.onAuthStateChanged(async user => {
     isAdmin = profile.role === 'teacher' && (await db.collection('admins').doc(user.uid).get().then(d => d.exists).catch(() => false));
     openDashboard();
     startListeners();
+    if (pushSupported() && Notification.permission === 'granted') registerPush().catch(e => console.warn(e));
     if (profile.role === 'teacher' && !isAdmin && !profile.subject) askSubject();
   } catch (e) {
     toast(friendly(e), 'error');
