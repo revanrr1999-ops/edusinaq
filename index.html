@@ -925,6 +925,7 @@ function renderPanel(keepFocus = false) {
     }
 
     p.innerHTML = statsBanner()
+      + gameCard()
       + (isAdmin ? adminCard() : '')
       + (profile.role === 'teacher' ? examForm() : '')
       + `<h3 class="font-extrabold text-lg mb-3">Sınaqlar (${filtered.length})</h3>`
@@ -1148,6 +1149,7 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
       ${['A', 'B', 'C', 'D', 'E'].map(a => `<input required class="input q-opt" placeholder="${a} variantı">`).join('')}
     </div>
     <label class="q-open block text-xs font-bold">Düzgün cavab (bir neçə variant varsa | ilə ayırın)<input class="input q-answer" placeholder="Məsələn: 12,5 | on iki tam onda beş"></label>
+    <label class="block text-xs font-bold">İzah (istəyə bağlı, şagird səhv edəndə görür)<textarea class="input q-explain" rows="2"></textarea></label>
     <div class="flex flex-wrap items-center gap-4 pt-1">
       <div class="q-correct-box flex items-center gap-2">
         <label class="text-xs font-bold whitespace-nowrap">Düzgün cavab:</label>
@@ -1167,6 +1169,7 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
   d.querySelector('.q-points').value = String(qPoints(q));
   d.querySelector('.q-type').value = q.type !== 'open' ? 'choice' : q.situ ? 'situation' : 'open';
   d.querySelector('.q-answer').value = q.answer || '';
+  d.querySelector('.q-explain').value = q.explain || '';
   setQType(d);
   $('builder').appendChild(d);
   addTypePointsBox();
@@ -1237,6 +1240,8 @@ function collectQuestionsFromBuilder() {
       Object.assign(q, { type: 'open', options: [], correct: -1, answer: b.querySelector('.q-answer').value.trim() });
       if (b.querySelector('.q-type').value === 'situation') q.situ = true;
     }
+    const explain = b.querySelector('.q-explain').value.trim();
+    if (explain) q.explain = explain;
     if (b.dataset.image) q.imagePath = b.dataset.image;
     const file = b.querySelector('.q-file').files[0];
     if (file) q.file = file;
@@ -1566,6 +1571,7 @@ function reviewResult(resultId) {
         Sizin cavab: ${isEmpty ? 'Boş buraxılıb' : q.type === 'open' ? esc(userAns) : `${'ABCDE'[userAns]}) ${esc(q.options[userAns])}`}
       </div>
       ${!isCorrect ? `<div class="text-xs font-semibold text-green-700">Düzgün cavab: ${q.type === 'open' ? esc(q.answer) : `${'ABCDE'[correctAns]}) ${esc(q.options[correctAns])}`}</div>` : ''}
+      ${!isCorrect ? aiButton(ex.id, i, userAns, q) : ''}
     </div>`;
   }).join('');
 
@@ -1888,13 +1894,40 @@ function openBulk() {
   sheet('Toplu sual əlavə et', `
     <p class="text-xs text-slate-600">Hər sualda 5 variant olsun, düzgün cavabın qarşısına * qoyun, suallar arasında boş sətir buraxın.</p>
     <textarea id="bulk-text" rows="10" class="input" placeholder="2+2 neçədir?&#10;A) 3&#10;*B) 4&#10;C) 5&#10;D) 6&#10;E) 7"></textarea>
+    <p class="text-xs text-slate-600">Süni intellektlə hazırlamaq üçün: mövzunu yazın, tapşırığı kopyalayıb pulsuz çat proqramına yapışdırın, cavabı yoxlayıb yuxarıdakı xanaya qoyun.</p>
+    <input id="ai-topic" class="input" placeholder="Mövzu və sinif (məs: kəsrlər, 6-cı sinif)">
+    <button type="button" class="btn soft" onclick="copyAIPrompt()">🤖 Tapşırığı kopyala</button>
     <button type="button" class="btn green" onclick="addBulk()">Əlavə et</button>`);
+}
+async function copyAIPrompt() {
+  const topic = $('ai-topic').value.trim();
+  if (!topic) return toast('Mövzunu yazın.', 'error');
+  const text = `Azərbaycan dilində "${topic}" mövzusunda 10 test sualı hazırla.
+Qaydalar:
+- Hər sualda A-E olmaqla 5 variant, hər variant ayrı sətirdə.
+- Düzgün variantın qarşısına * qoy.
+- Variantlardan sonra "İzah:" ilə başlayan sətirdə cavabı 1-2 cümlə ilə izah et.
+- Suallar arasında bir boş sətir burax, bir sualın daxilində boş sətir olmasın.
+- Markdown, başlıq və əlavə mətn yazma.
+Nümunə:
+2+2 neçədir?
+A) 3
+*B) 4
+C) 5
+D) 6
+E) 7
+İzah: İki ilə ikinin cəmi dörddür.`;
+  try { await navigator.clipboard.writeText(text); toast('Tapşırıq kopyalandı', 'success'); }
+  catch { $('bulk-text').value = text; toast('Mətni xanadan əl ilə kopyalayın.'); }
 }
 function addBulk() {
   const blocks = $('bulk-text').value.replace(/\r/g, '').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
   const list = [];
   for (let n = 0; n < blocks.length; n++) {
-    const lines = blocks[n].split('\n').map(l => l.trim());
+    let lines = blocks[n].split('\n').map(l => l.trim());
+    const at = lines.findIndex(l => /^[İIi]zah\s*:/.test(l));
+    const explain = at < 0 ? '' : lines.slice(at).join(' ').replace(/^[İIi]zah\s*:\s*/, '');
+    if (at >= 0) lines = lines.slice(0, at);
     const first = lines.findIndex(l => /^\*?\s*A\s*[).]/i.test(l));
     const opts = first > 0 ? lines.slice(first) : [];
     // * variantın əvvəlində və ya sonunda ola bilər
@@ -1904,7 +1937,7 @@ function addBulk() {
     list.push({
       text: lines.slice(0, first).join('\n').replace(/^\d+\s*[.)](?!\d)\s*/, ''),
       options: opts.map(l => l.replace(/^\*?\s*[A-E]\s*[).]\s*/i, '').replace(/^\*\s*|\s*\*$/g, '')),
-      correct: marked.indexOf(true), points: 1
+      correct: marked.indexOf(true), points: 1, explain
     });
   }
   if (!list.length) return toast('Sual yazın.', 'error');
@@ -2281,6 +2314,146 @@ openCabinet = function () {
     `${isAdmin ? '<button type="button" class="btn soft w-full" onclick="openUserManager(this)">👥 İstifadəçiləri idarə et</button>' : ''}
     <button type="button" class="btn danger w-full" onclick="startDelete(this, me.uid)">🗑 Hesabımı sil</button>`);
 };
+</script>
+<script>
+// ---------- Seriya, XP, Günün 5 sualı ----------
+const AI_URL = `${SUPABASE_URL}/functions/v1/edusinaq-ai`;
+const dayKey = (d = new Date()) => d.toLocaleDateString('en-CA'); // YYYY-MM-DD, yerli vaxt
+
+// Profildə saxlanılır; Firestore qaydaları icazə verməsə, cihazda qalır
+function gameState() {
+  let local = {};
+  try { local = JSON.parse(localStorage.getItem('game_' + me.uid)) || {}; } catch {}
+  const p = profile.game || {};
+  return {
+    days: [...new Set([...(p.days || []), ...(local.days || [])])].sort().slice(-400),
+    bonus: Math.max(p.bonus || 0, local.bonus || 0),
+    last: [p.last, local.last].filter(Boolean).sort().pop() || ''
+  };
+}
+async function saveGame(game) {
+  profile.game = game;
+  try { localStorage.setItem('game_' + me.uid, JSON.stringify(game)); } catch {}
+  try { await db.collection('profiles').doc(me.uid).update({ game }); }
+  catch (e) { console.warn('Seriya serverdə saxlanmadı:', e); }
+}
+
+function gameStats() {
+  const g = gameState(), mine = myResults(), days = new Set(g.days), best = {};
+  mine.forEach(r => {
+    days.add(dayKey(r.createdAt?.toDate ? r.createdAt.toDate() : new Date()));
+    best[r.examId] = Math.max(best[r.examId] || 0, Number(r.correct) || 0);
+  });
+  const d = new Date();
+  if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1); // bu gün hələ işləməyibsə, seriya qırılmır
+  let streak = 0;
+  while (days.has(dayKey(d))) { streak++; d.setDate(d.getDate() - 1); }
+  // hər sınaqdan yalnız ən yaxşı nəticə XP verir (təkrar işləyib XP yığmaq olmasın)
+  const xp = Object.values(best).reduce((s, n) => s + n * 10, 0) + g.bonus;
+  const level = Math.floor(Math.sqrt(xp / 100)) + 1;
+  const from = 100 * (level - 1) ** 2, to = 100 * level ** 2;
+  return { streak, xp, level, to, progress: Math.round((xp - from) / (to - from) * 100), done: g.last === dayKey() };
+}
+
+// Yalnız şagirdin artıq işlədiyi sınaqlardan; əvvəlcə səhv etdikləri
+function dailyQuestions() {
+  const latest = {};
+  myResults().forEach(r => latest[r.examId] = r);
+  const hash = s => [...s].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+  const pool = [];
+  Object.values(latest).forEach(r => {
+    const ex = exams.find(x => x.id === r.examId);
+    (ex?.questions || []).forEach((q, i) => {
+      if (q.situ) return;
+      pool.push({ q, i, examId: ex.id, wrong: !isRight(q, (r.answers || {})[i]), order: hash(dayKey() + me.uid + ex.id + i) });
+    });
+  });
+  return pool.sort((a, b) => (b.wrong - a.wrong) || (a.order - b.order)).slice(0, 5);
+}
+
+function gameCard() {
+  if (profile.role !== 'student') return '';
+  const s = gameStats(), count = dailyQuestions().length;
+  return `<div class="card mb-5">
+    <div class="flex justify-between items-center gap-2 font-extrabold">
+      <span>🔥 ${s.streak} gün</span><span>⭐ Səviyyə ${s.level}</span><span class="text-sm text-slate-500">${s.xp} / ${s.to} XP</span>
+    </div>
+    <div class="h-2 rounded-full bg-slate-100 mt-3 overflow-hidden"><div style="width:${s.progress}%;height:100%;background:#199f51"></div></div>
+    ${s.done ? '<p class="text-sm font-bold text-green-700 mt-3">✅ Bu günün tapşırığı tamamlandı. Sabah yenə gəl!</p>'
+      : count ? `<button type="button" class="btn green w-full mt-3" onclick="startDaily()">🎯 Günün ${count} sualı</button>`
+      : '<p class="text-sm text-slate-500 mt-3">Günün sualları ilk sınaqdan sonra açılacaq.</p>'}
+  </div>`;
+}
+
+let daily = null;
+function startDaily() {
+  const list = dailyQuestions();
+  if (!list.length || gameState().last === dayKey()) return;
+  daily = { list, pos: 0, right: 0 };
+  sheet('🎯 Günün sualları', '<div id="daily-box" class="space-y-2"></div>');
+  showDaily();
+}
+function showDaily() {
+  const box = $('daily-box'), { q } = daily.list[daily.pos];
+  box.innerHTML = `<p class="text-xs font-bold text-slate-500">${daily.pos + 1} / ${daily.list.length}</p>
+    <b class="block">${esc(q.text)}</b>${questionImage(q)}
+    ${q.type === 'open'
+      ? `<input id="daily-input" class="input" placeholder="Cavabınızı yazın"><button type="button" class="btn soft w-full daily-opt" onclick="answerDaily($('daily-input').value)">Yoxla</button>`
+      : q.options.map((o, k) => `<button type="button" class="btn soft w-full daily-opt" onclick="answerDaily(${k})">${'ABCDE'[k]}) ${esc(o)}</button>`).join('')}
+    <div id="daily-feedback" class="space-y-2"></div>`;
+  loadImages(box);
+}
+function answerDaily(a) {
+  const { q, i, examId } = daily.list[daily.pos];
+  if (q.type === 'open' && !String(a).trim()) return;
+  $('daily-box').querySelectorAll('.daily-opt').forEach(b => b.disabled = true);
+  const ok = isRight(q, a);
+  if (ok) daily.right++;
+  const answer = q.type === 'open' ? String(q.answer || '').split('|')[0] : `${'ABCDE'[q.correct]}) ${q.options[q.correct]}`;
+  $('daily-feedback').innerHTML = `<p class="font-bold">${ok ? '✅ Düzgündür!' : '❌ Səhvdir. Düzgün cavab: ' + esc(answer)}</p>
+    ${ok ? '' : aiButton(examId, i, a, q)}
+    <button type="button" class="btn green w-full" onclick="nextDaily()">${daily.pos + 1 < daily.list.length ? 'Növbəti →' : 'Bitir ✓'}</button>`;
+}
+async function nextDaily() {
+  if (++daily.pos < daily.list.length) return showDaily();
+  const g = gameState(), today = dayKey();
+  if (g.last !== today) {
+    const gain = daily.right * 10 + 10;
+    $('daily-box').closest('.sheet').remove();
+    toast(`${daily.right}/${daily.list.length} düzgün · +${gain} XP 🔥`, 'success');
+    const saving = saveGame({ days: [...new Set([...g.days, today])], bonus: g.bonus + gain, last: today });
+    renderPanel();
+    await saving;
+  }
+}
+
+// ---------- Süni intellekt izahı ----------
+const AI_ENABLED = false; // pullu API qoşulsa, true edin
+function aiButton(examId, index, answer, q) {
+  if (q.explain) return `<div class="text-sm whitespace-pre-line mt-2">💡 ${esc(q.explain)}</div>`;
+  if (!AI_ENABLED || q.imagePath) return ''; // AI şəkli görmür
+  return `<div><button type="button" class="btn soft" data-exam="${esc(examId)}" data-q="${Number(index)}"
+    data-a="${esc(JSON.stringify(answer ?? null))}" onclick="explainAI(this)">🤖 Niyə səhvdir?</button>
+    <div class="text-sm whitespace-pre-line mt-2"></div></div>`;
+}
+async function explainAI(btn) {
+  const out = btn.nextElementSibling;
+  btn.disabled = true;
+  out.textContent = 'İzah hazırlanır...';
+  try {
+    const res = await fetch(AI_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await me.getIdToken()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ examId: btn.dataset.exam, index: Number(btn.dataset.q), answer: JSON.parse(btn.dataset.a) })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Xəta (${res.status})`);
+    out.textContent = data.text + '\n\n🤖 Süni intellekt yazıb, səhv ola bilər. Şübhən varsa, müəlliminə sual ver.';
+  } catch (e) {
+    out.textContent = 'İzah alınmadı: ' + e.message;
+    btn.disabled = false;
+  }
+}
 </script>
 </body>
 </html>
