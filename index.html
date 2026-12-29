@@ -71,7 +71,7 @@ tailwind.config = {
   #dashboard-tabs {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 50;
     background: #fff; border-top: 1px solid #e2e8f0;
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 18px rgba(15, 23, 42, .08);
   }
@@ -716,8 +716,10 @@ function renderTabs() {
     `<button onclick="setTab('${k}')" class="nav-item ${tab === k ? 'active' : ''}">
       <span class="nav-icon">${ic}</span><span>${v}</span>
     </button>`
-  ).join('') + `<button type="button" onclick="openCabinet()" class="nav-item">
-      <span class="nav-icon">👤<span id="kab-badge" class="hidden text-[10px] font-bold text-red-600"></span></span><span>Kabinet</span>
+  ).join('') + `<button type="button" onclick="toggleNotices()" class="nav-item">
+      <span class="nav-icon">🔔<span id="kab-badge" class="hidden text-[10px] font-bold text-red-600"></span></span><span>Bildirişlər</span>
+    </button><button type="button" onclick="openCabinet()" class="nav-item">
+      <span class="nav-icon">👤</span><span>Kabinet</span>
     </button>`;
   updateBadge();
 }
@@ -1736,7 +1738,6 @@ function openCabinet() {
   sheet('👤 Şəxsi kabinet', `<p class="text-sm text-slate-500">${esc(me.email)}</p>${top}${fields}
     <button type="button" class="btn soft" onclick="saveCabinet(this)">Yadda saxla</button>
     <button type="button" class="btn soft" onclick="changePassword()">🔑 Şifrəni dəyiş</button>
-    <button type="button" class="btn soft" onclick="this.closest('.sheet').remove(); toggleNotices()">🔔 Bildirişlər</button>
     <button type="button" class="btn soft" onclick="this.closest('.sheet').remove(); openAbout()">ℹ️ Proqram haqqında</button>
     <button type="button" class="btn danger" onclick="this.closest('.sheet').remove(); logout()">Çıxış</button>`);
 }
