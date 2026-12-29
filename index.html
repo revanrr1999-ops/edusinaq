@@ -3314,16 +3314,16 @@ function renderWeeklyLeaderboardModal() {
     body.innerHTML = '<div class="text-center text-sm text-slate-500 py-8">Bu həftə hələ nəticə yoxdur.</div>';
     return;
   }
-  const adminToolbar = (!isExam && isAdmin) ? `
+  const adminToolbar = isAdmin ? `
     <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-slate-100">
       <span class="text-xs font-bold text-slate-500">Admin idarəetməsi</span>
-      <button type="button" onclick="clearWeeklyGameScores()" class="btn danger !py-1.5 !px-3 text-xs">🗑 Həftəlik oyun xallarını sıfırla</button>
+      <button type="button" onclick="${isExam ? 'deleteWeeklyExamResults()' : 'clearWeeklyGameScores()'}" class="btn danger !py-1.5 !px-3 text-xs">🗑 Həftəlik ${isExam ? 'sınaq' : 'oyun'} xallarını sıfırla</button>
     </div>` : '';
 
   body.innerHTML = adminToolbar + list.map((u, i) => {
     const isMe = me && u.studentId === me.uid;
-    const delBtn = (!isExam && isAdmin)
-      ? `<button type="button" data-uid="${esc(u.studentId)}" data-name="${esc(u.studentName)}" onclick="deleteStudentWeeklyGameScores(this.dataset.uid, this.dataset.name)" class="btn danger !py-1 !px-2.5 text-xs">Sil</button>`
+    const delBtn = isAdmin
+      ? `<button type="button" data-uid="${esc(u.studentId)}" data-name="${esc(u.studentName)}" onclick="${isExam ? 'deleteWeeklyExamResults' : 'deleteStudentWeeklyGameScores'}(this.dataset.uid, this.dataset.name)" class="btn danger !py-1 !px-2.5 text-xs">Sil</button>`
       : '';
     return `
       <div class="flex items-center justify-between gap-3 rounded-2xl border p-3 ${isMe ? 'border-emerald-400 bg-emerald-50/70' : 'border-slate-200 bg-slate-50/50'}">
@@ -3375,6 +3375,34 @@ async function deleteStudentWeeklyGameScores(studentId, studentName) {
     renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
     toast('Şagirdin oyun xalları silindi.', 'success');
+  } catch (e) {
+    toast('Silmək mümkün olmadı: ' + friendly(e), 'error');
+  }
+}
+
+// studentId verilməsə, bütün şagirdlərin son 7 günlük nəticələri silinir
+async function deleteWeeklyExamResults(studentId = '', studentName = '') {
+  if (!isAdmin) return toast('Bu əməliyyatı yalnız admin edə bilər.', 'error');
+  const cutoff = Date.now() - WEEK_MS;
+  const list = results.filter(r => {
+    const t = getDocTimeMs(r);
+    return (!t || t >= cutoff) && r.studentId && (!studentId || r.studentId === studentId);
+  });
+  if (!list.length) return toast('Silinəcək nəticə yoxdur.');
+  const who = studentId ? `"${studentName}" adlı şagirdin` : 'Bütün şagirdlərin';
+  if (!await askConfirm(`${who} son 7 gündəki ${list.length} sınaq nəticəsi silinsin? Nəticələr tarixçədən də silinəcək və geri qaytarılmır.`,
+    { title: 'Sınaq xalları silinsin?', okText: 'Sil', danger: true })) return;
+  try {
+    for (let i = 0; i < list.length; i += 450) {
+      const batch = db.batch();
+      list.slice(i, i + 450).forEach(r => batch.delete(db.collection('results').doc(r.id)));
+      await batch.commit();
+    }
+    const gone = new Set(list.map(r => r.id));
+    results = results.filter(r => !gone.has(r.id));
+    renderWeeklyLeaderboardModal();
+    renderPanel(true);
+    toast('Sınaq nəticələri silindi.', 'success');
   } catch (e) {
     toast('Silmək mümkün olmadı: ' + friendly(e), 'error');
   }
