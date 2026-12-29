@@ -71,7 +71,7 @@ tailwind.config = {
   #dashboard-tabs {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 50;
     background: #fff; border-top: 1px solid #e2e8f0;
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
     padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 18px rgba(15, 23, 42, .08);
   }
@@ -178,10 +178,24 @@ tailwind.config = {
         </div>
         <div>
           <div class="font-extrabold leading-tight">EduSınaq</div>
-          <div id="header-role-label" class="text-[11px] font-semibold text-slate-500"></div>
+          <div id="header-role-label" style="display:none" class="text-[11px] font-semibold text-slate-500"></div>
         </div>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-2 rounded-2xl px-3 py-1" style="background:linear-gradient(135deg,#eff6ff,#ecfdf5)">
+        <div class="text-right text-[11px] font-extrabold leading-tight text-indigo-700">Öyrən · Sına<br><span class="text-emerald-600">Uğur qazan!</span></div>
+        <svg width="76" height="48" viewBox="0 0 76 48" aria-hidden="true">
+          <rect x="4" y="37" width="34" height="7" rx="2" fill="#4f46e5"/>
+          <rect x="7" y="30" width="30" height="7" rx="2" fill="#10b981"/>
+          <rect x="5" y="23" width="32" height="7" rx="2" fill="#f59e0b"/>
+          <path d="M21 6 39 13 21 20 3 13Z" fill="#1e293b"/>
+          <path d="M11 17v5q10 5 20 0v-5l-10 4Z" fill="#334155"/>
+          <path d="M37 14v9" stroke="#f59e0b" stroke-width="2"/>
+          <rect x="45" y="5" width="27" height="39" rx="4" fill="#fff" stroke="#2563eb" stroke-width="2"/>
+          <path d="m50 14 3 3 5-6M50 25l3 3 5-6M50 36l3 3 5-6" fill="none" stroke="#10b981" stroke-width="2.5"/>
+          <path d="M61 16h7M61 27h7M61 38h7" stroke="#94a3b8" stroke-width="2.5"/>
+        </svg>
+      </div>
+      <div style="display:none">
         <div class="hidden sm:block text-right">
           <div id="header-user-name" class="text-sm font-bold leading-tight"></div>
           <div id="header-user-meta" class="text-xs text-slate-500"></div>
@@ -409,6 +423,10 @@ function updateBadge() {
   const count = notices.filter(n => n.teacherId !== me.uid && noticeTime(n) > seen).length;
   $('notice-badge').textContent = count > 9 ? '9+' : count;
   $('notice-badge').classList.toggle('hidden', !count);
+  if ($('kab-badge')) {
+    $('kab-badge').textContent = count > 9 ? '9+' : count;
+    $('kab-badge').classList.toggle('hidden', !count);
+  }
 }
 
 function markSeen() {
@@ -698,7 +716,10 @@ function renderTabs() {
     `<button onclick="setTab('${k}')" class="nav-item ${tab === k ? 'active' : ''}">
       <span class="nav-icon">${ic}</span><span>${v}</span>
     </button>`
-  ).join('');
+  ).join('') + `<button type="button" onclick="openCabinet()" class="nav-item">
+      <span class="nav-icon">👤<span id="kab-badge" class="hidden text-[10px] font-bold text-red-600"></span></span><span>Kabinet</span>
+    </button>`;
+  updateBadge();
 }
 
 function setTab(t) {
@@ -1699,6 +1720,59 @@ function forMe(item) {
   const num = v => (String(v || '').match(/\d+/) || [])[0];
   const mine = num(profile.grade), theirs = num(item.grade);
   return !mine || !theirs || mine === theirs;
+}
+const CABINET_FIELDS = [['name','Ad və soyad'],['grade','Sinif'],['school','Məktəb'],['city','Şəhər / rayon'],['phone','Telefon'],['about','Haqqımda']];
+function openCabinet() {
+  if (!profile) return;
+  const teacher = profile.role === 'teacher';
+  const list = results.filter(r => teacher || r.studentId === me.uid);
+  const avg = list.length ? Math.round(list.reduce((s, r) => s + (Number(r.percent) || 0), 0) / list.length) : 0;
+  const top = `<img id="cab-photo" alt="Profil şəkli" src="${esc(profile.photo || '')}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;background:#e2e8f0;margin:0 auto">
+    <label class="block text-sm font-bold">Profil şəkli<input type="file" accept="image/*" class="input" onchange="savePhoto(this)"></label>
+    <div class="text-sm font-bold">${teacher ? 'Müəllim' + (profile.subject ? ' · ' + esc(profile.subject) : '') : 'Şagird'}</div>
+    <div class="text-sm">🏆 ${teacher ? 'Şagird nəticələri' : 'Verdiyim sınaqlar'}: <b>${list.length}</b> · Orta nəticə: <b>${avg}%</b></div>`;
+  const fields = CABINET_FIELDS.filter(([k]) => !(teacher && k === 'grade')).map(([k, label]) => `<label class="block text-sm font-bold">${label}
+    <input id="cab-${k}" class="input" value="${esc(profile[k] || '')}"></label>`).join('');
+  sheet('👤 Şəxsi kabinet', `<p class="text-sm text-slate-500">${esc(me.email)}</p>${top}${fields}
+    <button type="button" class="btn soft" onclick="saveCabinet(this)">Yadda saxla</button>
+    <button type="button" class="btn soft" onclick="changePassword()">🔑 Şifrəni dəyiş</button>
+    <button type="button" class="btn soft" onclick="this.closest('.sheet').remove(); toggleNotices()">🔔 Bildirişlər</button>
+    <button type="button" class="btn soft" onclick="this.closest('.sheet').remove(); openAbout()">ℹ️ Proqram haqqında</button>
+    <button type="button" class="btn danger" onclick="this.closest('.sheet').remove(); logout()">Çıxış</button>`);
+}
+async function changePassword() {
+  try {
+    await auth.sendPasswordResetEmail(me.email);
+    toast('Şifrəni dəyişmək üçün link e-poçtunuza göndərildi.');
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+async function savePhoto(input) {
+  const file = input.files[0];
+  if (!file) return;
+  try {
+    const img = await createImageBitmap(file);
+    const size = Math.min(img.width, img.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 200;
+    canvas.getContext('2d').drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 200, 200);
+    const photo = canvas.toDataURL('image/jpeg', 0.8);
+    await db.collection('profiles').doc(me.uid).update({ photo });
+    profile.photo = photo;
+    document.getElementById('cab-photo').src = photo;
+    toast('Şəkil yadda saxlanıldı.');
+  } catch (e) { toast('Şəkli yadda saxlamaq mümkün olmadı.', 'error'); }
+}
+async function saveCabinet(btn) {
+  const data = {};
+  CABINET_FIELDS.forEach(([k]) => { const el = document.getElementById('cab-' + k); if (el) data[k] = el.value.trim(); });
+  if (!data.name) return toast('Ad boş ola bilməz.', 'error');
+  try {
+    await db.collection('profiles').doc(me.uid).update(data);
+    Object.assign(profile, data);
+    document.getElementById('header-user-name').textContent = data.name;
+    btn.closest('.sheet').remove();
+    toast('Məlumat yadda saxlanıldı.');
+  } catch (e) { toast(friendly(e), 'error'); }
 }
 function sheet(title, body) {
   document.body.insertAdjacentHTML('beforeend', `<div class="sheet fixed inset-0 z-[100] bg-slate-900/60 flex items-center justify-center p-4">
