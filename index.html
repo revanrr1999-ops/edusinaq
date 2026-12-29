@@ -2170,5 +2170,72 @@ openCabinet = function () {
     `<button type="button" class="btn green w-full" onclick="this.closest('.sheet').remove(); openScanner()">📷 Cavab kartını oxu</button>`);
 };
 </script>
+<script>
+// ---------- Hesabın silinməsi (Gmail təsdiq kodu ilə) ----------
+const ACCOUNT_URL = `${SUPABASE_URL}/functions/v1/edusinaq-account`;
+
+async function accountCall(body) {
+  const res = await fetch(ACCOUNT_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await me.getIdToken()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Xəta (${res.status})`);
+  return data;
+}
+
+async function startDelete(btn, target, name) {
+  const self = target === me.uid;
+  const who = self ? 'Hesabınız' : `"${name}" hesabı`;
+  if (!await askConfirm(`${who} həmişəlik silinəcək və geri qaytarılmayacaq. E-poçtunuza təsdiq kodu göndərilsin?`,
+    { title: 'Hesabı sil', okText: 'Kod göndər', danger: true })) return;
+  btn.disabled = true;
+  try {
+    const { email } = await accountCall({ action: 'send', target });
+    document.querySelectorAll('.sheet').forEach(s => s.remove());
+    sheet('🗑 Hesabı sil', `<p class="text-sm">6 rəqəmli kod <b>${esc(email)}</b> ünvanına göndərildi. Spam qovluğunu da yoxlayın.</p>
+      <input id="del-code" class="input" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Təsdiq kodu">
+      <button type="button" class="btn danger w-full" id="del-ok">Hesabı sil</button>`);
+    $('del-ok').onclick = () => finishDelete($('del-ok'), target);
+  } catch (e) { toast(e.message, 'error'); }
+  finally { btn.disabled = false; }
+}
+
+async function finishDelete(btn, target) {
+  const code = $('del-code').value.trim();
+  if (!/^\d{6}$/.test(code)) return toast('6 rəqəmli kodu yazın.', 'error');
+  btn.disabled = true;
+  const self = target === me.uid;
+  try {
+    await accountCall({ action: 'confirm', target, code });
+    btn.closest('.sheet').remove();
+    toast('Hesab silindi.', 'success');
+    if (self) await logout();
+  } catch (e) { btn.disabled = false; toast(e.message, 'error'); }
+}
+
+async function openUserManager(btn) {
+  btn.disabled = true;
+  try {
+    const { users } = await accountCall({ action: 'list' });
+    document.querySelectorAll('.sheet').forEach(s => s.remove());
+    sheet('👥 İstifadəçilər', users.map(u => `<div class="flex justify-between items-center gap-2">
+      <div class="text-sm"><b>${esc(u.name)}</b><br>${u.role === 'teacher' ? 'Müəllim' : 'Şagird ' + esc(u.grade)}</div>
+      <button type="button" class="btn danger" data-uid="${esc(u.uid)}" data-name="${esc(u.name)}"
+        onclick="startDelete(this, this.dataset.uid, this.dataset.name)">Sil</button></div>`).join('') || '<p class="text-sm">İstifadəçi yoxdur.</p>');
+  } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+}
+
+const cabinetBeforeDelete = openCabinet;
+openCabinet = function () {
+  cabinetBeforeDelete();
+  const sheets = document.querySelectorAll('.sheet');
+  if (!profile || !sheets.length) return;
+  sheets[sheets.length - 1].firstElementChild.insertAdjacentHTML('beforeend',
+    `${isAdmin ? '<button type="button" class="btn soft w-full" onclick="openUserManager(this)">👥 İstifadəçiləri idarə et</button>' : ''}
+    <button type="button" class="btn danger w-full" onclick="startDelete(this, me.uid)">🗑 Hesabımı sil</button>`);
+};
+</script>
 </body>
 </html>
