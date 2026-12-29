@@ -969,7 +969,7 @@ function lessonForm() {
       <div class="grid sm:grid-cols-2 gap-3">
         ${subjectInput('lesson-subject', '')}
       <input id="lesson-title" required class="input" placeholder="Mövzu adı">
-        <input id="lesson-grade" required class="input" placeholder="Sinif (məs: 9-cu sinif)">
+        <select id="lesson-grade" class="input">${gradeOptions()}</select>
       </div>
       <textarea id="lesson-content" required rows="4" class="input" placeholder="Dərs mətni"></textarea>
       <label class="block text-xs font-bold">Fayl (şəkil və ya PDF, istəyə bağlı)<input id="lesson-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
@@ -990,7 +990,7 @@ function editLesson(id) {
     <form onsubmit="saveLessonEdit(event,'${l.id}')" class="space-y-3">
       ${subjectInput('lesson-edit-subject', l.subject || '')}
       <input id="lesson-edit-title" required class="input" value="${esc(l.title)}" placeholder="Mövzu adı">
-      <input id="lesson-edit-grade" required class="input" value="${esc(l.grade)}" placeholder="Sinif">
+      <select id="lesson-edit-grade" class="input">${gradeOptions(l.grade)}</select>
       <textarea id="lesson-edit-content" required rows="6" class="input">${esc(l.content)}</textarea>
       <label class="block text-xs font-bold">${l.filePath ? 'Faylı dəyiş' : 'Fayl əlavə et'}<input id="lesson-edit-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
       <div class="flex flex-wrap gap-2">
@@ -1037,7 +1037,7 @@ function examForm() {
       ${subjectInput('exam-new-subject', '')}
       <input id="exam-new-title" required class="input" placeholder="Sınaq adı">
       <div class="grid grid-cols-2 gap-3">
-        <input id="exam-new-grade" class="input" placeholder="Sinif (istəyə bağlı)">
+        <select id="exam-new-grade" class="input">${gradeOptions()}</select>
         <input id="exam-new-duration" type="number" min="1" max="180" value="15" required class="input" placeholder="Dəqiqə">
       </div>
       <div class="grid grid-cols-2 gap-3">
@@ -1121,7 +1121,7 @@ function editExam(id) {
       ${subjectInput('exam-edit-subject', '')}
       <input id="exam-edit-title" required class="input" placeholder="Sınaq adı">
       <div class="grid grid-cols-2 gap-3">
-        <input id="exam-edit-grade" class="input" placeholder="Sinif">
+        <select id="exam-edit-grade" class="input">${gradeOptions()}</select>
         <input id="exam-edit-duration" type="number" min="1" max="180" required class="input" placeholder="Dəqiqə">
       </div>
       <div class="grid grid-cols-2 gap-3">
@@ -1139,7 +1139,7 @@ function editExam(id) {
     </form>
   </div>`;
   $('exam-edit-title').value = x.title || '';
-  $('exam-edit-grade').value = x.grade || '';
+  $('exam-edit-grade').innerHTML = gradeOptions(x.grade);
   $('exam-edit-subject').value = x.subject || '';
   $('exam-edit-duration').value = x.duration || 15;
   $('exam-edit-attempts').value = x.attempts || 0;
@@ -1687,6 +1687,13 @@ function originalAnswers() {
   return out;
 }
 const attemptsUsed = id => results.filter(r => r.studentId === me.uid && r.examId === id).length;
+function gradeOptions(current) {
+  const suffix = ['ci','ci','cü','cü','ci','cı','ci','ci','cu','cu','ci'];
+  const list = ['Ümumi', ...suffix.map((x, i) => `${i + 1}-${x} sinif`)];
+  const value = current || 'Ümumi';
+  if (!list.includes(value)) list.push(value); // köhnə yazılmış sinif itməsin
+  return list.map(g => `<option value="${esc(g)}"${g === value ? ' selected' : ''}>${esc(g)}</option>`).join('');
+}
 function forMe(item) {
   if (profile.role === 'teacher') return true;
   const num = v => (String(v || '').match(/\d+/) || [])[0];
