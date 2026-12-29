@@ -708,6 +708,9 @@ function stopListeners() {
   if (noticeListener) noticeListener();
   noticeListener = null;
   notices = [];
+  if (gameScoreListener) gameScoreListener();
+  gameScoreListener = null;
+  gameScores = [];
   closeNotices();
 }
 
@@ -1089,7 +1092,7 @@ function renderPanel(keepFocus = false) {
         <h2 class="text-lg font-extrabold mb-4">${profile.role === 'teacher' ? 'Bütün Sınaq Nəticələri' : 'Nəticələrin tarixçəsi'}</h2>
         <table class="w-full text-left text-sm min-w-[540px]">
           <thead class="bg-slate-50 text-slate-600">
-            <tr><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Doğru / Ümumi</th><th class="p-3">Bal</th><th class="p-3">Faiz</th><th class="p-3">Tarix</th></tr>
+            <tr><th class="p-3">Şagird</th><th class="p-3">Sınaq</th><th class="p-3">Doğru / Ümumi</th><th class="p-3">Bal</th><th class="p-3">Faiz</th><th class="p-3">Tarix</th>${isAdmin ? '<th class="p-3">Əməliyyat</th>' : ''}</tr>
           </thead>
           <tbody>
             ${visibleResults.map(r => {
@@ -1102,6 +1105,7 @@ function renderPanel(keepFocus = false) {
                 <td class="p-3 font-bold">${score} / ${maxScore}</td>
                 <td class="p-3 font-bold text-green-700">${r.percent}%</td>
                 <td class="p-3 text-xs text-slate-500">${esc(r.dateText || '')}</td>
+                ${isAdmin ? `<td class="p-3"><button type="button" onclick="deleteSingleResult('${esc(r.id)}')" class="btn danger !py-1 !px-2.5 text-xs">Sil</button></td>` : ''}
               </tr>`;
             }).join('') || `<tr><td class="p-4 text-slate-500" colspan="6">Nəticə yoxdur.</td></tr>`}
           </tbody>
@@ -1672,8 +1676,8 @@ function reviewResult(resultId) {
 }
 
 async function clearAllResults() {
-  if (profile?.role !== 'teacher') {
-    toast('Bu əməliyyatı yalnız müəllim edə bilər.', 'error');
+  if (!isAdmin) {
+    toast('Bu əməliyyatı yalnız admin edə bilər.', 'error');
     return;
   }
   if (!results.length) {
@@ -3078,11 +3082,14 @@ function startGameScoreListener() {
   if (gameScoreListener) gameScoreListener();
   if (!db || !me) return;
   gameScoreListener = db.collection('game_scores').orderBy('createdAt', 'desc').limit(200).onSnapshot(s => {
-    gameScores = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    const remote = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    gameScores = remote.sort((a, b) => getDocTimeMs(b) - getDocTimeMs(a));
     if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
   }, () => {
     try { gameScores = JSON.parse(localStorage.getItem('edusinaq_game_scores') || '[]'); } catch { gameScores = []; }
+    if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
+    if (tab === 'exams' || tab === 'games') renderPanel(true);
   });
 }
 
@@ -3090,13 +3097,14 @@ function recordGameScore(mode, score, extra = {}) {
   if (!me || !profile || profile.role !== 'student') return;
   const pts = Number(score) || 0;
   if (pts <= 0) return;
+  const nowMs = Date.now();
   const item = {
     studentId: me.uid,
     studentName: profile.name || 'Şagird',
     studentGrade: profile.grade || '',
     mode,
     score: pts,
-    createdAtMs: Date.now(),
+    createdAtMs: nowMs,
     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
     ...extra
   };
@@ -3276,8 +3284,17 @@ function renderWeeklyLeaderboardModal() {
     body.innerHTML = '<div class="text-center text-sm text-slate-500 py-8">Bu həftə hələ nəticə yoxdur.</div>';
     return;
   }
-  body.innerHTML = list.map((u, i) => {
+  const adminToolbar = (!isExam && isAdmin) ? `
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-slate-100">
+      <span class="text-xs font-bold text-slate-500">Admin idarəetməsi</span>
+      <button type="button" onclick="clearWeeklyGameScores()" class="btn danger !py-1.5 !px-3 text-xs">🗑 Həftəlik oyun xallarını sıfırla</button>
+    </div>` : '';
+
+  body.innerHTML = adminToolbar + list.map((u, i) => {
     const isMe = me && u.studentId === me.uid;
+    const delBtn = (!isExam && isAdmin)
+      ? `<button type="button" data-uid="${esc(u.studentId)}" data-name="${esc(u.studentName)}" onclick="deleteStudentWeeklyGameScores(this.dataset.uid, this.dataset.name)" class="btn danger !py-1 !px-2.5 text-xs">Sil</button>`
+      : '';
     return `
       <div class="flex items-center justify-between gap-3 rounded-2xl border p-3 ${isMe ? 'border-emerald-400 bg-emerald-50/70' : 'border-slate-200 bg-slate-50/50'}">
         <div class="flex items-center gap-3 min-w-0">
@@ -3287,8 +3304,11 @@ function renderWeeklyLeaderboardModal() {
             <div class="text-xs text-slate-500">${esc(u.studentGrade || 'Şagird')} • ${isExam ? `${u.count} sınaq · ort. ${u.avgPercent}%` : `${u.plays} oyun`}</div>
           </div>
         </div>
-        <div class="text-right shrink-0">
-          <div class="font-black text-sm ${isExam ? 'text-emerald-700' : 'text-indigo-700'}">${isExam ? `${u.totalScore} bal` : `${u.bestScore} xal`}</div>
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="text-right">
+            <div class="font-black text-sm ${isExam ? 'text-emerald-700' : 'text-indigo-700'}">${isExam ? `${u.totalScore} bal` : `${u.bestScore} xal`}</div>
+          </div>
+          ${delBtn}
         </div>
       </div>`;
   }).join('');
@@ -3297,12 +3317,68 @@ function renderWeeklyLeaderboardModal() {
 function injectWeeklyBanners() {
   const panel = $('dashboard-panel');
   if (!panel || !profile) return;
-  if (tab === 'exams' && !$('weekly-banner-exams')) {
+  if (tab === 'exams') {
+    $('weekly-banner-exams')?.remove();
     const firstCard = panel.querySelector('.grid.grid-cols-3');
     if (firstCard) firstCard.insertAdjacentHTML('afterend', weeklyTopBanner('exams'));
-  } else if (tab === 'games' && !$('weekly-banner-games')) {
+  } else if (tab === 'games') {
+    $('weekly-banner-games')?.remove();
     const hero = panel.firstElementChild;
     if (hero) hero.insertAdjacentHTML('afterend', weeklyTopBanner('games'));
+  }
+}
+
+
+async function deleteStudentWeeklyGameScores(studentId, studentName) {
+  if (!isAdmin) return toast('Bu əməliyyatı yalnız admin edə bilər.', 'error');
+  if (!await askConfirm(`"${studentName}" adlı şagirdin həftəlik oyun xalları silinsin?`, { title: 'Xallar silinsin?', okText: 'Sil', danger: true })) return;
+  try {
+    const snap = await db.collection('game_scores').where('studentId', '==', studentId).get();
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 450) {
+      const batch = db.batch();
+      docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    gameScores = gameScores.filter(g => g.studentId !== studentId);
+    try { localStorage.setItem('edusinaq_game_scores', JSON.stringify(gameScores.slice(0, 100))); } catch {}
+    renderWeeklyLeaderboardModal();
+    if (tab === 'exams' || tab === 'games') renderPanel(true);
+    toast('Şagirdin oyun xalları silindi.', 'success');
+  } catch (e) {
+    toast('Silmək mümkün olmadı: ' + friendly(e), 'error');
+  }
+}
+
+async function clearWeeklyGameScores() {
+  if (!isAdmin) return toast('Bu əməliyyatı yalnız admin edə bilər.', 'error');
+  if (!await askConfirm('Bütün həftəlik oyun xalları sıfırlansın? Bu əməliyyat geri qaytarılmır.', { title: 'Oyun xalları sıfırlansın?', okText: 'Sıfırla', danger: true })) return;
+  try {
+    const snap = await db.collection('game_scores').get();
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 450) {
+      const batch = db.batch();
+      docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+      await batch.commit();
+    }
+    gameScores = [];
+    try { localStorage.removeItem('edusinaq_game_scores'); } catch {}
+    renderWeeklyLeaderboardModal();
+    if (tab === 'exams' || tab === 'games') renderPanel(true);
+    toast('Həftəlik oyun xalları sıfırlandı.', 'success');
+  } catch (e) {
+    toast('Sıfırlamaq mümkün olmadı: ' + friendly(e), 'error');
+  }
+}
+
+async function deleteSingleResult(id) {
+  if (!isAdmin) return toast('Nəticəni yalnız admin silə bilər.', 'error');
+  if (!await askConfirm('Bu sınaq nəticəsi silinsin?', { title: 'Nəticə silinsin?', okText: 'Sil', danger: true })) return;
+  try {
+    await db.collection('results').doc(id).delete();
+    toast('Nəticə silindi.', 'success');
+  } catch (e) {
+    toast('Silmək mümkün olmadı: ' + friendly(e), 'error');
   }
 }
 
