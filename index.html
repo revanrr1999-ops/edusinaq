@@ -494,6 +494,7 @@ function toast(msg, type = 'info') {
 }
 
 function friendly(e) {
+  if (!navigator.onLine) return 'İnternet yoxdur. Zəhmət olmasa, internetə qoşulun.';
   const m = {
     'auth/email-already-in-use': 'Bu e-poçt artıq qeydiyyatdadır.',
     'auth/invalid-email': 'E-poçt ünvanı düzgün deyil.',
@@ -501,6 +502,8 @@ function friendly(e) {
     'auth/user-not-found': 'İstifadəçi tapılmadı.',
     'auth/wrong-password': 'Şifrə yanlışdır.',
     'auth/invalid-credential': 'E-poçt və ya şifrə yanlışdır.',
+    'auth/network-request-failed': 'Serverə qoşulmaq mümkün olmadı. İnternet bağlantınızı yoxlayıb yenidən cəhd edin.',
+    'auth/too-many-requests': 'Çox sayda cəhd edildi. Bir az sonra yenidən yoxlayın.',
     'permission-denied': 'Firebase Firestore icazəsini yoxlayın.'
   };
   return m[e?.code] || e?.message || 'Xəta baş verdi';
