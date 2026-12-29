@@ -1095,7 +1095,7 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
       <div class="font-bold text-sm text-slate-800">Sual</div>
       <button type="button" onclick="this.closest('.q-builder').remove();renumberQuestions();updateBuilderTotalPoints()" class="text-red-600 text-xs font-bold hover:underline">Sualı sil</button>
     </div>
-    <label class="block text-xs font-bold">Sualın tipi<select class="input q-type" onchange="setQType(this.closest('.q-builder'))"><option value="choice">Variantlı (5 variant)</option><option value="open">Açıq tipli (yazılı cavab)</option></select></label>
+    <label class="block text-xs font-bold">Sualın tipi<select class="input q-type" onchange="setQType(this.closest('.q-builder'));applyTypePoints(this.closest('.q-builder'))"><option value="choice">Variantlı (5 variant)</option><option value="open">Açıq tipli (yazılı cavab)</option><option value="situation">Situasiya</option></select></label>
     <textarea required class="input q-text" rows="2" placeholder="Sual mətni"></textarea>
     <label class="block text-xs font-bold">Sual şəkli (istəyə bağlı)<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="input q-file"></label>
     ${q.imagePath ? `<div class="q-current text-xs">Şəkil əlavə olunub. <button type="button" onclick="this.closest('.q-builder').dataset.image='';this.parentElement.remove()" class="text-red-600 font-bold">Şəkli sil</button></div>` : ''}
@@ -1120,10 +1120,12 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
   d.querySelectorAll('.q-opt').forEach((el, i) => el.value = (q.options || [])[i] || '');
   d.querySelector('.q-correct').value = String(Number(q.correct) || 0);
   d.querySelector('.q-points').value = String(qPoints(q));
-  d.querySelector('.q-type').value = q.type === 'open' ? 'open' : 'choice';
+  d.querySelector('.q-type').value = q.type !== 'open' ? 'choice' : q.situ ? 'situation' : 'open';
   d.querySelector('.q-answer').value = q.answer || '';
   setQType(d);
   $('builder').appendChild(d);
+  addTypePointsBox();
+  if (arguments.length === 0) applyTypePoints(d);
   renumberQuestions();
   updateBuilderTotalPoints();
   return d;
@@ -1186,8 +1188,9 @@ function collectQuestionsFromBuilder() {
       correct: Number(b.querySelector('.q-correct').value),
       points: qPoints({ points: b.querySelector('.q-points').value })
     };
-    if (b.querySelector('.q-type').value === 'open') {
+    if (b.querySelector('.q-type').value !== 'choice') {
       Object.assign(q, { type: 'open', options: [], correct: -1, answer: b.querySelector('.q-answer').value.trim() });
+      if (b.querySelector('.q-type').value === 'situation') q.situ = true;
     }
     if (b.dataset.image) q.imagePath = b.dataset.image;
     const file = b.querySelector('.q-file').files[0];
@@ -1720,8 +1723,22 @@ function isRight(q, a) {
   if (q.type !== 'open') return a === Number(q.correct);
   return a !== undefined && String(q.answer || '').split('|').some(x => normText(x) && normText(x) === normText(a));
 }
+const TYPE_POINTS = [['choice','Qapalı'],['open','Açıq'],['situation','Situasiya']];
+function addTypePointsBox() {
+  if (document.getElementById('type-points')) return;
+  document.getElementById('builder').insertAdjacentHTML('beforebegin', `<div id="type-points" class="grid grid-cols-3 gap-2">${TYPE_POINTS.map(([k,n]) =>
+    `<label class="text-xs font-bold">${n}: 1 sualın balı<input type="number" min="0.5" step="0.5" class="input" data-type="${k}" oninput="setTypePoints(this)"></label>`).join('')}</div>`);
+}
+function applyTypePoints(d) {
+  const v = document.querySelector(`#type-points [data-type="${d.querySelector('.q-type').value}"]`)?.value;
+  if (v) d.querySelector('.q-points').value = v;
+  updateBuilderTotalPoints();
+}
+function setTypePoints(el) {
+  document.querySelectorAll('.q-builder').forEach(d => { if (d.querySelector('.q-type').value === el.dataset.type) applyTypePoints(d); });
+}
 function setQType(d) {
-  const open = d.querySelector('.q-type').value === 'open';
+  const open = d.querySelector('.q-type').value !== 'choice';
   d.querySelector('.q-variants').style.display = open ? 'none' : '';
   d.querySelector('.q-correct-box').style.display = open ? 'none' : '';
   d.querySelector('.q-open').style.display = open ? '' : 'none';
@@ -1972,6 +1989,185 @@ openCabinet = function () {
     <button type="button" class="btn green w-full" onclick="practiceMistakes()">🔁 Səhvləri təkrar işlə</button>`;
   sheets[sheets.length - 1].firstElementChild.insertAdjacentHTML('beforeend',
     `${student}<button type="button" class="btn soft" onclick="toggleNight()">🌙 Qaranlıq rejim</button>`);
+};
+</script>
+<script>
+// Cavab kartı: cavab-karti.pdf ilə eyni koordinatlar (1000 x 1414)
+const CARD = { corners: [[60,60],[940,60],[940,1354],[60,1354]], mark: [150,60] };
+const bubbleXY = (i, k) => [(i < 11 ? 190 : 640) + k * 60, 330 + (i % 11) * 68];
+
+function findSquares(gray, w, h) {
+  const sum = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += gray[y*w+x]; sum[(y+1)*(w+1)+x+1] = sum[y*(w+1)+x+1] + row; } }
+  const R = Math.round(w / 16), dark = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const x0 = Math.max(0,x-R), x1 = Math.min(w,x+R+1), y0 = Math.max(0,y-R), y1 = Math.min(h,y+R+1);
+    const mean = (sum[y1*(w+1)+x1] - sum[y0*(w+1)+x1] - sum[y1*(w+1)+x0] + sum[y0*(w+1)+x0]) / ((x1-x0)*(y1-y0));
+    dark[y*w+x] = gray[y*w+x] < mean * 0.65 ? 1 : 0;
+  }
+  const out = [], stack = [];
+  for (let start = 0; start < w * h; start++) {
+    if (dark[start] !== 1) continue;
+    dark[start] = 2; stack.push(start);
+    let n = 0, sx = 0, sy = 0, a = w, b = 0, c = h, d = 0;
+    while (stack.length) {
+      const p = stack.pop(), x = p % w, y = (p - x) / w;
+      n++; sx += x; sy += y; a = Math.min(a,x); b = Math.max(b,x); c = Math.min(c,y); d = Math.max(d,y);
+      [x > 0 && p-1, x < w-1 && p+1, y > 0 && p-w, y < h-1 && p+w].forEach(q => { if (q !== false && dark[q] === 1) { dark[q] = 2; stack.push(q); } });
+    }
+    const bw = b-a+1, bh = d-c+1;
+    if (bw > w/80 && bw < w/10 && bw/bh > 0.65 && bw/bh < 1.5 && n / (bw*bh) > 0.72) out.push({ x: sx/n, y: sy/n, n });
+  }
+  return out;
+}
+// 4 nöqtə üzrə perspektiv çevirmə
+function homography(src, dst) {
+  const m = [];
+  src.forEach(([x,y], i) => { const [u,v] = dst[i]; m.push([x,y,1,0,0,0,-u*x,-u*y,u], [0,0,0,x,y,1,-v*x,-v*y,v]); });
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c+1; r < 8; r++) if (Math.abs(m[r][c]) > Math.abs(m[p][c])) p = r;
+    [m[c], m[p]] = [m[p], m[c]];
+    for (let r = 0; r < 8; r++) if (r !== c) { const f = m[r][c] / m[c][c]; for (let k = c; k < 9; k++) m[r][k] -= f * m[c][k]; }
+  }
+  const t = m.map((r,i) => r[8] / r[i]);
+  return (x,y) => { const z = t[6]*x + t[7]*y + 1; return [(t[0]*x + t[1]*y + t[2]) / z, (t[3]*x + t[4]*y + t[5]) / z]; };
+}
+// Qaytarır: 22 qapalı cavab (0-4, null = boş, -1 = iki işarə) və ya kart tapılmayıbsa null
+function readCard(gray, w, h) {
+  const sq = findSquares(gray, w, h);
+  if (sq.length < 4) return null;
+  const pick = f => sq.reduce((best, p) => f(p) < f(best) ? p : best);
+  const c = [pick(p => p.x+p.y), pick(p => p.y-p.x), pick(p => -p.x-p.y), pick(p => p.x-p.y)];
+  if (new Set(c).size < 4) return null;
+  const darkness = (map, cx, cy, r) => {
+    let sum = 0, n = 0;
+    for (let dy = -r; dy <= r; dy += 2) for (let dx = -r; dx <= r; dx += 2) {
+      if (dx*dx + dy*dy > r*r) continue;
+      const [x,y] = map(cx+dx, cy+dy).map(Math.round);
+      if (x >= 0 && y >= 0 && x < w && y < h) { sum += gray[y*w+x]; n++; }
+    }
+    return n ? sum / n : 255;
+  };
+  // şəkil yan və ya tərs çəkilibsə, istiqamət nişanına görə çeviririk
+  let map = null, best = 1;
+  for (let rot = 0; rot < 4; rot++) {
+    const m = homography(CARD.corners, CARD.corners.map((_, i) => { const p = c[(i+rot) % 4]; return [p.x, p.y]; }));
+    const ratio = darkness(m, ...CARD.mark, 9) / darkness(m, 500, 110, 9);
+    const side = Math.hypot(...m(940,60).map((v,i) => v - m(60,60)[i])), tall = Math.hypot(...m(60,1354).map((v,i) => v - m(60,60)[i]));
+    if (tall > side * 1.1 && ratio < best) { best = ratio; map = m; }
+  }
+  if (!map || best > 0.6) return null;
+  return Array.from({ length: 22 }, (_, i) => {
+    const paper = darkness(map, bubbleXY(i,0)[0] - 30, bubbleXY(i,0)[1], 4);
+    const fill = [0,1,2,3,4].map(k => 1 - darkness(map, ...bubbleXY(i,k), 13) / paper);
+    const marked = fill.map((v,k) => [v,k]).filter(([v]) => v > 0.4);
+    return marked.length === 1 ? marked[0][1] : marked.length ? -1 : null;
+  });
+}
+
+let cardStudents = [], cardAnswers = null;
+async function openScanner() {
+  const mine = exams.filter(x => x.teacherId === me.uid);
+  if (!mine.length) return toast('Əvvəlcə sınaq yaradın.', 'error');
+  try {
+    const snap = await db.collection('profiles').where('role', '==', 'student').get();
+    cardStudents = snap.docs.map(d => ({ ...d.data(), uid: d.id })).sort((a,b) => String(a.name).localeCompare(String(b.name), 'az'));
+  } catch (e) { return toast(friendly(e), 'error'); }
+  cardAnswers = null;
+  const subjects = [...new Set([...mine.map(x => x.subject).filter(Boolean), 'Riyaziyyat','Azərbaycan dili','İngilis dili','Tarix','Fizika','Kimya','Biologiya','Coğrafiya','İnformatika'])];
+  sheet('📷 Cavab kartını oxu', `
+    <label class="block text-sm font-bold">Cavab açarı (hazır sınaq)<select id="card-exam" class="input" onchange="fillCardNames()">${mine.map(x => `<option value="${x.id}">${esc(x.title)}</option>`).join('')}</select></label>
+    <label class="block text-sm font-bold">Fənn (siyahıdan seçin və ya yazın)<select class="input" onchange="if (this.value) document.getElementById('card-subject').value = this.value"><option value="">Siyahıdan seç</option>${subjects.map(v => `<option>${esc(v)}</option>`).join('')}</select><input id="card-subject" class="input" placeholder="Fənnin adı"></label>
+    <label class="block text-sm font-bold">Sınağın adı<input id="card-title" class="input" placeholder="Sınağın adını yazın"></label>
+    <label class="block text-sm font-bold">Şagirdin adı, soyadı<input id="card-name" class="input" list="card-names" placeholder="Adı yazın"></label>
+    <datalist id="card-names">${cardStudents.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
+    <b class="block text-sm">1 sualın balı</b>
+    <div class="grid grid-cols-3 gap-2">${[['choice','Qapalı'],['open','Açıq'],['situation','Situasiya']].map(([k,n]) =>
+      `<label class="text-xs font-bold">${n}<input id="card-pts-${k}" type="number" min="0.5" step="0.5" class="input" oninput="if (cardAnswers) cardScore()"></label>`).join('')}</div>
+    <p class="text-xs text-slate-500">Boş qalan xanada sınaqdakı bal götürülür.</p>
+    <label class="block text-sm font-bold">Kartın şəkli (4 qara kvadrat görünsün)<input type="file" accept="image/*" capture="environment" class="input" onchange="scanPhoto(this)"></label>
+    <div id="card-result" class="space-y-2"></div>`);
+  fillCardNames();
+}
+function fillCardNames() {
+  const x = exams.find(v => v.id === document.getElementById('card-exam').value);
+  document.getElementById('card-subject').value = x.subject || '';
+  document.getElementById('card-title').value = x.title || '';
+  showCard();
+}
+async function scanPhoto(input) {
+  if (!input.files[0]) return;
+  try {
+    const img = await createImageBitmap(input.files[0]);
+    const k = Math.min(1, 1200 / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width*k); cv.height = Math.round(img.height*k);
+    const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0, cv.width, cv.height);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data, gray = new Uint8Array(cv.width*cv.height);
+    for (let i = 0; i < gray.length; i++) gray[i] = d[i*4]*0.3 + d[i*4+1]*0.59 + d[i*4+2]*0.11;
+    cardAnswers = readCard(gray, cv.width, cv.height);
+  } catch { cardAnswers = null; }
+  input.value = '';
+  if (!cardAnswers) toast('Kart tanınmadı. Düz, işıqlı yerdə bütün vərəqi çəkin.', 'error');
+  showCard();
+}
+function cardParts() {
+  const ex = exams.find(x => x.id === document.getElementById('card-exam').value);
+  const all = (ex.questions || []).map((q,i) => ({ q, i }));
+  return { ex, closed: all.filter(x => x.q.type !== 'open'), open: all.filter(x => x.q.type === 'open').sort((a,b) => !!a.q.situ - !!b.q.situ) };
+}
+function showCard() {
+  const box = document.getElementById('card-result');
+  if (!cardAnswers) return box.innerHTML = '';
+  const { closed, open } = cardParts();
+  if (closed.length > 22 || open.length > 8) return box.innerHTML = '<p class="text-sm font-bold text-red-600">Kart ən çox 22 qapalı və 8 açıq sual üçündür.</p>';
+  box.innerHTML = '<b class="block">Yoxlayın, səhv oxunanı düzəldin</b>' + closed.map((x,n) => `<label class="flex items-center justify-between gap-2 text-sm">${n+1}.${cardAnswers[n] === -1 ? ' ⚠️ iki işarə' : ''}
+      <select class="input card-choice" style="max-width:110px" onchange="cardScore()"><option value="">Boş</option>${[...'ABCDE'].map((a,k) => `<option value="${k}" ${cardAnswers[n] === k ? 'selected' : ''}>${a}</option>`).join('')}</select></label>`).join('')
+    + open.map((x,n) => `<label class="flex items-center justify-between gap-2 text-sm"><span>${23+n}. ${esc(x.q.text)}<br><small>Cavab: ${esc(x.q.answer)}</small></span>
+      <input type="checkbox" class="card-open" onchange="cardScore()" style="width:24px;height:24px"></label>`).join('')
+    + '<div id="card-score" class="font-extrabold"></div><button type="button" class="btn green w-full" onclick="saveCard(this)">Nəticəni yadda saxla</button>';
+  cardScore();
+}
+function cardData() {
+  const { ex, closed, open } = cardParts(), answers = {};
+  document.querySelectorAll('.card-choice').forEach((el,n) => { if (el.value !== '') answers[closed[n].i] = Number(el.value); });
+  document.querySelectorAll('.card-open').forEach((el,n) => answers[open[n].i] = el.checked ? String(open[n].q.answer).split('|')[0].trim() : '—');
+  let correct = 0, score = 0, maxScore = 0;
+  (ex.questions || []).forEach((q,i) => {
+    const type = q.type !== 'open' ? 'choice' : q.situ ? 'situation' : 'open';
+    const typed = Number(document.getElementById('card-pts-' + type).value);
+    const p = typed > 0 ? typed : qPoints(q); maxScore += p; if (isRight(q, answers[i])) { correct++; score += p; } });
+  score = roundPts(score); maxScore = roundPts(maxScore);
+  return { examId: ex.id, examTitle: ex.title, correct, total: (ex.questions || []).length, score, maxScore, percent: maxScore ? Math.round(score/maxScore*100) : 0, answers };
+}
+function cardScore() {
+  const r = cardData();
+  document.getElementById('card-score').textContent = `Düzgün: ${r.correct}/${r.total} · Bal: ${r.score}/${r.maxScore} (${r.percent}%)`;
+}
+async function saveCard(btn) {
+  const name = document.getElementById('card-name').value.trim();
+  if (!name) return toast('Şagirdin adını yazın.', 'error');
+  const same = cardStudents.filter(x => normText(x.name) === normText(name));
+  // adı qeydiyyatda yalnız bir şagirdə uyğundursa, nəticə onun hesabına bağlanır
+  const p = same.length === 1 ? same[0] : { uid: 'name:' + normText(name), name, grade: '' };
+  btn.disabled = true;
+  try {
+    const data = cardData();
+    data.examTitle = document.getElementById('card-title').value.trim() || data.examTitle;
+    data.subject = document.getElementById('card-subject').value.trim();
+    await db.collection('results').add({ ...data, studentId: p.uid, studentName: p.name, studentGrade: p.grade || '', source: 'card',
+      dateText: new Date().toLocaleString('az-AZ'), createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    toast('Nəticə yadda saxlanıldı.');
+    cardAnswers = null; showCard();
+  } catch (e) { btn.disabled = false; toast(friendly(e), 'error'); }
+}
+const cabinetBeforeCard = openCabinet;
+openCabinet = function () {
+  cabinetBeforeCard();
+  const sheets = document.querySelectorAll('.sheet');
+  if (profile?.role !== 'teacher' || !sheets.length) return;
+  sheets[sheets.length-1].firstElementChild.insertAdjacentHTML('beforeend',
+    `<button type="button" class="btn green w-full" onclick="this.closest('.sheet').remove(); openScanner()">📷 Cavab kartını oxu</button>`);
 };
 </script>
 </body>
