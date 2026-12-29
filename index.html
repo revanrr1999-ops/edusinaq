@@ -1162,7 +1162,9 @@ function editLesson(id) {
       <button type="button" onclick="renderPanel()" class="btn soft">Geri</button>
     </div>
     <form onsubmit="saveLessonEdit(event,'${l.id}')" class="space-y-3">
-      ${subjectInput('lesson-edit-subject', l.subject || '')}
+      ${!isAdmin && l.subject && canPostIn(l.subject)
+        ? `<input id="lesson-edit-subject" readonly class="input bg-slate-100" value="${esc(l.subject)}">`
+        : subjectInput('lesson-edit-subject', l.subject || '')}
       <input id="lesson-edit-title" required class="input" value="${esc(l.title)}" placeholder="Mövzu adı">
       <select id="lesson-edit-grade" class="input">${gradeOptions(l.grade)}</select>
       <textarea id="lesson-edit-content" required rows="6" class="input">${esc(l.content)}</textarea>
