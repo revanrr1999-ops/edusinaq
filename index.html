@@ -772,7 +772,7 @@ function renderTabs() {
   }
   const tabsEl = $('dashboard-tabs');
   if (tabsEl) {
-    tabsEl.style.gridTemplateColumns = isTeacher ? 'repeat(8, 1fr)' : 'repeat(7, 1fr)';
+    tabsEl.style.gridTemplateColumns = isTeacher ? 'repeat(8, minmax(0, 1fr))' : 'repeat(7, minmax(0, 1fr))';
   }
   tabsEl.innerHTML = arr.map(([k, ic, v]) =>
     `<button onclick="setTab('${k}')" class="nav-item ${tab === k ? 'active' : ''}">
@@ -790,6 +790,7 @@ function setTab(t) {
   tab = t;
   searchQuery = '';
   subjectFilter = '';
+  subjectPageView = '';
   renderTabs();
   renderPanel();
 }
@@ -939,13 +940,22 @@ function renderPanel(keepFocus = false) {
       return;
     }
 
+    const showMainExamCards = Boolean(subjectFilter);
     p.innerHTML = statsBanner()
       + (isAdmin ? adminCard() : '')
-      + (profile.role === 'teacher' ? examForm() : '')
-      + `<h3 class="font-extrabold text-lg mb-3">Sınaqlar (${filtered.length})</h3>`
-      + searchBar('Sınaq adı və ya sinif üzrə axtar...')
-      + subjectSelect()
-      + `<div id="exams-list-container" class="grid sm:grid-cols-2 gap-4">${listHtml}</div>`;
+      + `<div id="main-exams-header-block" class="${showMainExamCards ? '' : 'hidden'}">
+          <h3 class="font-extrabold text-lg mb-3">Sınaqlar (${filtered.length})</h3>
+          ${searchBar('Sınaq adı və ya sinif üzrə axtar...')}
+          ${subjectSelect()}
+        </div>`
+      + `<div id="subject-exam-builder-slot" class="my-4 ${showMainExamCards ? '' : 'hidden'}">${
+          profile.role === 'teacher'
+            ? (subjectFilter
+                ? examForm(subjectFilter)
+                : '')
+            : ''
+        }</div>`
+      + `<div id="exams-list-container" class="grid sm:grid-cols-2 gap-4 ${showMainExamCards ? '' : 'hidden'}">${listHtml}</div>`;
   }
   else if (tab === 'games') {
     const duelRec = duelBest();
@@ -1125,13 +1135,13 @@ function renderPanel(keepFocus = false) {
 
 function empty(s) { return `<div class="card text-sm text-slate-500 text-center sm:col-span-2">${s}</div>`; }
 
-function lessonForm() {
+function lessonForm(subject) {
   return `
-  <div class="card mb-6">
-    <h2 class="font-extrabold text-lg mb-4">Yeni dərs materialı əlavə et</h2>
-    <form onsubmit="addLesson(event)" class="space-y-3">
+  <details class="card">
+    <summary class="font-extrabold cursor-pointer">➕ ${esc(subject)} üzrə yeni mövzu paylaş</summary>
+    <form onsubmit="addLesson(event)" class="space-y-3 mt-4">
       <div class="grid sm:grid-cols-2 gap-3">
-        ${subjectInput('lesson-subject', '')}
+        <input id="lesson-subject" type="hidden" value="${esc(subject)}">
       <input id="lesson-title" required class="input" placeholder="Mövzu adı">
         <select id="lesson-grade" class="input">${gradeOptions()}</select>
       </div>
@@ -1139,7 +1149,7 @@ function lessonForm() {
       <label class="block text-xs font-bold">Fayl (şəkil və ya PDF, istəyə bağlı)<input id="lesson-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
       <button class="btn green">+ Dərsi paylaş</button>
     </form>
-  </div>`;
+  </details>`;
 }
 
 function editLesson(id) {
@@ -1149,7 +1159,7 @@ function editLesson(id) {
   <div class="card mb-6">
     <div class="flex items-center justify-between gap-3 mb-4">
       <h2 class="font-extrabold text-lg">Dərs materialını redaktə et</h2>
-      <button type="button" onclick="setTab('lessons')" class="btn soft">Geri</button>
+      <button type="button" onclick="renderPanel()" class="btn soft">Geri</button>
     </div>
     <form onsubmit="saveLessonEdit(event,'${l.id}')" class="space-y-3">
       ${subjectInput('lesson-edit-subject', l.subject || '')}
@@ -1159,10 +1169,11 @@ function editLesson(id) {
       <label class="block text-xs font-bold">${l.filePath ? 'Faylı dəyiş' : 'Fayl əlavə et'}<input id="lesson-edit-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
       <div class="flex flex-wrap gap-2">
         <button class="btn green">Dəyişiklikləri yadda saxla</button>
-        <button type="button" onclick="setTab('lessons')" class="btn soft">Ləğv et</button>
+        <button type="button" onclick="renderPanel()" class="btn soft">Ləğv et</button>
       </div>
     </form>
   </div>`;
+  mountEditor('lesson-edit-content', l);
 }
 
 async function saveLessonEdit(e, id) {
@@ -1175,8 +1186,10 @@ async function saveLessonEdit(e, id) {
     subject: $('lesson-edit-subject').value.trim(),
     grade: $('lesson-edit-grade').value.trim(),
     content: $('lesson-edit-content').value.trim(),
+    html: richHtml('lesson-edit-content'),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if (!data.content) return toast('Dərs mətnini yazın.', 'error');
   let uploaded = null;
   if (btn) btn.disabled = true;
   try {
@@ -1184,7 +1197,7 @@ async function saveLessonEdit(e, id) {
     await db.collection('lessons').doc(id).update(data);
     if (uploaded && old) removeFiles([old]);
     toast('Dərs yeniləndi', 'success');
-    setTab('lessons');
+    renderPanel();
   } catch (err) {
     removeFiles([uploaded]);
     toast(friendly(err), 'error');
@@ -1193,12 +1206,16 @@ async function saveLessonEdit(e, id) {
   }
 }
 
-function examForm() {
+function examForm(presetSubject = '') {
+  const lockedSubject = String(presetSubject || '').trim();
   return `
-  <div class="card mb-6">
-    <h2 class="font-extrabold text-lg mb-4">Yeni sınaq yarat</h2>
+  <div class="card mb-6 border-2 border-pink-200/80" id="subject-exam-form-card">
+    <h2 class="font-extrabold text-lg mb-4">${lockedSubject ? `${esc(lockedSubject)} — Yeni sınaq yarat` : 'Yeni sınaq yarat'}</h2>
     <form onsubmit="addExam(event)" class="space-y-3">
-      ${subjectInput('exam-new-subject', '')}
+      ${lockedSubject
+        ? `<input id="exam-new-subject" type="hidden" value="${esc(lockedSubject)}">
+           <div class="px-3.5 py-2.5 rounded-xl bg-pink-50 border border-pink-200 text-sm font-bold text-pink-900">Fənn: ${esc(lockedSubject)}</div>`
+        : `${subjectInput('exam-new-subject', '')}`}
       <input id="exam-new-title" required class="input" placeholder="Sınaq adı">
       <div class="grid grid-cols-2 gap-3">
         <select id="exam-new-grade" class="input">${gradeOptions()}</select>
@@ -1383,10 +1400,12 @@ async function addLesson(e) {
     subject: $('lesson-subject').value.trim(),
     grade: $('lesson-grade').value.trim(),
     content: $('lesson-content').value.trim(),
+    html: richHtml('lesson-content'),
     teacherId: me.uid,
     teacherName: profile.name,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if (!data.content) return toast('Dərs mətnini yazın.', 'error');
   let uploaded = null;
   if (btn) btn.disabled = true;
   try {
@@ -4015,5 +4034,842 @@ renderPanel = function(keepFocus = false) {
 };
 </script>
 
+
+<style>
+  .ed-seg { display: inline-flex; background: #f1f5f9; padding: 4px; border-radius: 999px; gap: 4px; }
+  .ed-seg button { padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 800; color: #475569; transition: .15s; cursor: pointer; }
+  .ed-seg button.active { background: #6d28d9; color: #fff; box-shadow: 0 2px 8px rgba(109, 40, 217, .22); }
+  .ed-pill-row { display: grid; grid-template-columns: repeat(3, 1fr); background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 16px; padding: 3px; }
+  .ed-pill-row button { padding: 8px 6px; border-radius: 13px; font-size: 12px; font-weight: 800; color: #475569; cursor: pointer; }
+  .ed-pill-row button.active { background: #6d28d9; color: #fff; }
+  .ed-num-badge { width: 42px; height: 42px; border-radius: 999px; background: #ec4899; color: #fff; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+</style>
+
+<script>
+// ---------- Sınaqlar və Dərs materialları üçün əlavə bölmələr ----------
+let examScope = 'all';        // 'all' | 'mistakes'
+let examQType = 'all';        // 'all' | 'choice' | 'open' | 'situation'
+let lessonScope = 'all';      // 'all' | 'with_file' | 'has_exam'
+let lessonTopicType = 'all';  // 'all' | 'choice' | 'open' | 'situation'
+
+function classifyQuestion(q) {
+  if (q?.type !== 'open') return 'choice';
+  return q?.situ ? 'situation' : 'open';
+}
+
+function examHasType(exam, type) {
+  if (type === 'all') return true;
+  return (exam.questions || []).some(q => classifyQuestion(q) === type);
+}
+
+function examMistakeStats(examId) {
+  const mine = results.filter(r => r.studentId === me?.uid && r.examId === examId);
+  if (!mine.length) return { attempts: 0, wrongCount: 0, hasMistakes: false };
+  const latest = [...mine].sort((a, b) => getDocTimeMs(b) - getDocTimeMs(a))[0];
+  const ex = exams.find(x => x.id === examId);
+  const qs = ex?.questions || [];
+  let wrongCount = 0;
+  qs.forEach((q, i) => {
+    const ans = (latest.answers || {})[i];
+    if (ans === undefined || !isRight(q, ans)) wrongCount++;
+  });
+  return { attempts: mine.length, wrongCount, hasMistakes: wrongCount > 0 };
+}
+
+function findMatchingLessonForExam(exam) {
+  const title = normText(exam?.title || '');
+  const subj = normText(exam?.subject || '');
+  return (
+    lessons.find(l => title && normText(l.title).includes(title)) ||
+    lessons.find(l => subj && normText(l.subject) === subj && forMe(l)) ||
+    null
+  );
+}
+
+function findMatchingExamsForLesson(lesson) {
+  const subj = normText(lesson?.subject || '');
+  const title = normText(lesson?.title || '');
+  return exams.filter(x =>
+    forMe(x) &&
+    ((subj && normText(x.subject) === subj) || (title && normText(x.title).includes(title)))
+  );
+}
+
+function openKonspektModal(lessonId, fallbackExamId = '') {
+  let l = lessons.find(x => x.id === lessonId);
+  const ex = fallbackExamId ? exams.find(x => x.id === fallbackExamId) : null;
+  if (!l && ex) l = findMatchingLessonForExam(ex);
+
+  if (!l) {
+    return toast('Bu mövzu üçün ayrıca konspekt tapılmadı. "Mövzular" bölməsindən əlavə edə bilərsiniz.', 'info');
+  }
+
+  $('konspekt-modal')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="konspekt-modal" class="fixed inset-0 z-[115] bg-slate-900/60 flex items-center justify-center p-4 fade-in" onclick="if(event.target===this)this.remove()">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+        <div class="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div>
+            <div class="text-[11px] font-bold text-pink-600 uppercase">${esc(l.subject || 'Dərs')} • ${esc(l.grade || '')}</div>
+            <h3 class="font-extrabold text-lg text-slate-900">${esc(l.title)} — Konspekt</h3>
+          </div>
+          <button type="button" onclick="$('konspekt-modal').remove()" class="btn soft !py-1.5 !px-3">Bağla</button>
+        </div>
+        <div class="p-5 overflow-y-auto space-y-4">
+          ${lessonBody(l)}
+          ${l.filePath ? `<button type="button" data-path="${esc(l.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft">📎 Əlavə faylı aç</button>` : ''}
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+function enhanceExamsSection() {
+  if (tab !== 'exams' || profile?.role !== 'student') return;
+  const listEl = $('exams-list-container');
+  if (!listEl) return;
+  if (!subjectFilter) {
+    $('exams-enhanced-toolbar')?.remove();
+    listEl.classList.add('hidden');
+    return;
+  }
+  listEl.classList.remove('hidden');
+
+  const toolbarId = 'exams-enhanced-toolbar';
+  $(toolbarId)?.remove();
+
+  const toolbarHtml = `
+    <div id="${toolbarId}" class="card !p-4 mb-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="ed-seg" role="tablist">
+          <button type="button" class="${examScope === 'all' ? 'active' : ''}" onclick="examScope='all'; renderPanel(true)">Bütün suallar</button>
+          <button type="button" class="${examScope === 'mistakes' ? 'active' : ''}" onclick="examScope='mistakes'; renderPanel(true)">Səhvlərim</button>
+        </div>
+        <span class="text-xs font-semibold text-slate-500">Mövzular üzrə sınaq və konspektlər</span>
+      </div>
+      <div class="ed-pill-row">
+        <button type="button" class="${examQType === 'all' ? 'active' : ''}" onclick="examQType='all'; renderPanel(true)">Hamısı</button>
+        <button type="button" class="${examQType === 'choice' ? 'active' : ''}" onclick="examQType='choice'; renderPanel(true)">Qapalı</button>
+        <button type="button" class="${examQType === 'open' || examQType === 'situation' ? 'active' : ''}" onclick="examQType = examQType === 'open' ? 'situation' : 'open'; renderPanel(true)">
+          ${examQType === 'situation' ? 'Situasiya' : 'Kodlaşdırılan / Açıq'}
+        </button>
+      </div>
+    </div>
+  `;
+  listEl.insertAdjacentHTML('beforebegin', toolbarHtml);
+
+  const filtered = exams.filter(x =>
+    forMe(x) &&
+    (!subjectFilter || x.subject === subjectFilter) &&
+    (!searchQuery ||
+      (x.title || '').toLowerCase().includes(searchQuery) ||
+      (x.grade || '').toLowerCase().includes(searchQuery)) &&
+    examHasType(x, examQType) &&
+    (examScope !== 'mistakes' || examMistakeStats(x.id).hasMistakes)
+  );
+
+  listEl.innerHTML = filtered.map((x, idx) => {
+    const st = examMistakeStats(x.id);
+    const matchLesson = findMatchingLessonForExam(x);
+    const qTotal = (x.questions || []).length;
+    const doneCount = st.attempts ? Math.max(0, qTotal - st.wrongCount) : 0;
+    const maxPts = getExamMaxScore(x);
+
+    return `
+      <article class="card flex flex-col justify-between gap-3">
+        <div class="flex items-start gap-3">
+          <div class="ed-num-badge">${idx + 1}</div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[11px] font-bold text-blue-700">${esc(x.subject || 'Ümumi')} • ${esc(x.grade || 'Bütün siniflər')}</div>
+            <h3 class="font-extrabold text-base text-slate-900 mt-0.5">${esc(x.title)}</h3>
+            <div class="text-xs text-slate-500 mt-1">
+              ${doneCount} / ${qTotal} test tamamlanıb • ⏱ ${x.duration} dəq • ⭐ ${maxPts} bal
+              ${st.hasMistakes ? `<span class="ml-1 text-red-600 font-bold">(${st.wrongCount} səhv/boş)</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <button type="button" onclick="openKonspektModal('${matchLesson ? esc(matchLesson.id) : ''}', '${esc(x.id)}')" class="text-xs font-extrabold text-slate-700 hover:text-indigo-700">
+            📖 Konspekti aç ›
+          </button>
+          <button type="button" onclick="beginExam('${esc(x.id)}')" class="btn green !py-2 !px-4 text-xs">
+            ${st.attempts ? 'Yenidən işlə' : 'Sınağa başla →'}
+          </button>
+        </div>
+      </article>
+    `;
+  }).join('') || empty('Bu filtrə uyğun sınaq tapılmadı.');
+}
+
+function enhanceLessonsSection() {
+  if (tab !== 'lessons') return;
+  const listEl = $('lessons-list-container');
+  if (!listEl) return;
+
+  const toolbarId = 'lessons-enhanced-toolbar';
+  $(toolbarId)?.remove();
+
+  const toolbarHtml = `
+    <div id="${toolbarId}" class="card !p-4 mb-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="ed-seg">
+          <button type="button" class="${lessonScope === 'all' ? 'active' : ''}" onclick="lessonScope='all'; renderPanel(true)">Bütün mövzular</button>
+          <button type="button" class="${lessonScope === 'has_exam' ? 'active' : ''}" onclick="lessonScope='has_exam'; renderPanel(true)">Sınaqlı</button>
+          <button type="button" class="${lessonScope === 'with_file' ? 'active' : ''}" onclick="lessonScope='with_file'; renderPanel(true)">Fayllı</button>
+        </div>
+      </div>
+      <div class="ed-pill-row">
+        <button type="button" class="${lessonTopicType === 'all' ? 'active' : ''}" onclick="lessonTopicType='all'; renderPanel(true)">Hamısı</button>
+        <button type="button" class="${lessonTopicType === 'choice' ? 'active' : ''}" onclick="lessonTopicType='choice'; renderPanel(true)">Qapalı</button>
+        <button type="button" class="${lessonTopicType === 'situation' ? 'active' : ''}" onclick="lessonTopicType='situation'; renderPanel(true)">Situasiya</button>
+      </div>
+    </div>
+  `;
+  listEl.insertAdjacentHTML('beforebegin', toolbarHtml);
+
+  const filtered = lessons.filter(l => {
+    const baseOk =
+      forMe(l) &&
+      (!subjectFilter || l.subject === subjectFilter) &&
+      (!searchQuery ||
+        (l.title || '').toLowerCase().includes(searchQuery) ||
+        (l.grade || '').toLowerCase().includes(searchQuery) ||
+        (l.content || '').toLowerCase().includes(searchQuery));
+    if (!baseOk) return false;
+
+    const relatedExams = findMatchingExamsForLesson(l);
+    if (lessonScope === 'with_file' && !l.filePath) return false;
+    if (lessonScope === 'has_exam' && !relatedExams.length) return false;
+    if (lessonTopicType !== 'all' && !relatedExams.some(ex => examHasType(ex, lessonTopicType))) return false;
+    return true;
+  });
+
+  listEl.innerHTML = filtered.map((l, idx) => {
+    const relatedExams = findMatchingExamsForLesson(l);
+    const firstExam = relatedExams[0];
+    return `
+      <article class="card flex flex-col justify-between gap-3">
+        <div class="flex items-start gap-3">
+          <div class="ed-num-badge">${idx + 1}</div>
+          <div class="min-w-0 flex-1">
+            <div class="text-[11px] font-bold text-blue-700">${esc(l.subject || 'Dərs')} • ${esc(l.grade || '')}</div>
+            <h3 class="font-extrabold text-base text-slate-900 mt-0.5">${esc(l.title)}</h3>
+            <div class="text-xs text-slate-500 mt-1">
+              ${relatedExams.length} əlaqəli sınaq${l.filePath ? ' • 📎 Fayl var' : ''}
+            </div>
+          </div>
+        </div>
+        <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <button type="button" onclick="openKonspektModal('${esc(l.id)}')" class="btn soft !py-2 !px-3.5 text-xs">
+            📖 Konspekti aç
+          </button>
+          <div class="flex flex-wrap gap-2">
+            ${profile.role === 'student' && firstExam
+              ? `<button type="button" onclick="beginExam('${esc(firstExam.id)}')" class="btn green !py-2 !px-3.5 text-xs">Sınağa keç →</button>`
+              : ''}
+            ${profile.role === 'teacher' && canManage(l)
+              ? `<button type="button" onclick="editLesson('${esc(l.id)}')" class="btn soft !py-2 !px-3 text-xs">Redaktə</button>
+                 <button type="button" onclick="deleteDoc('lessons','${esc(l.id)}')" class="btn danger !py-2 !px-3 text-xs">Sil</button>`
+              : ''}
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('') || empty('Bu filtrə uyğun mövzu tapılmadı.');
+}
+
+const _renderPanelBeforeSections = renderPanel;
+renderPanel = function(keepFocus = false) {
+  _renderPanelBeforeSections(keepFocus);
+  if (!profile || !$('dashboard-wrapper')) return;
+  enhanceExamsSection();
+  enhanceLessonsSection();
+};
+</script>
+
+
+<style>
+  .ed-map-hero {
+    background: linear-gradient(135deg, #fdf2f8 0%, #ffffff 55%, #eff6ff 100%);
+    border: 1px solid #fbcfe8;
+    border-radius: 1.5rem;
+    padding: 1.15rem 1.25rem;
+    margin-bottom: 1rem;
+  }
+  .ed-map-kpis {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 1rem;
+    overflow: hidden;
+    margin-top: 0.85rem;
+  }
+  .ed-map-kpi {
+    padding: 0.65rem 0.5rem;
+    text-align: center;
+    border-right: 1px solid #e2e8f0;
+  }
+  .ed-map-kpi:last-child { border-right: 0; }
+  .ed-subj-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+    margin-bottom: 1.15rem;
+  }
+  @media (min-width: 640px) {
+    .ed-subj-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+  .ed-subj-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 1.25rem;
+    padding: 0.85rem 1rem;
+    text-align: left;
+    transition: .15s;
+    cursor: pointer;
+  }
+  .ed-subj-card:hover { border-color: #ec4899; box-shadow: 0 6px 18px rgba(236, 72, 153, 0.08); }
+  .ed-subj-card.active { border-color: #db2777; background: #fdf2f8; }
+  .ed-subj-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 900;
+    font-size: 1.05rem;
+    flex-shrink: 0;
+  }
+</style>
+
+<script>
+// ---------- Bilik xəritəsi və "Fənlərim" kartları (edusinaq-v9_8.html) ----------
+const ED_SUBJECT_META = [
+  { name: 'Azərbaycan dili', icon: '📖', color: '#be123c' },
+  { name: 'Azərbaycan tarixi', icon: '🏛', color: '#84cc16' },
+  { name: 'Coğrafiya', icon: '🌐', color: '#ec4899' },
+  { name: 'Riyaziyyat', icon: '➗', color: '#7c3aed' },
+  { name: 'Ümumi tarix', icon: '📜', color: '#65a30d' },
+  { name: 'İngilis dili', icon: 'En', color: '#f97316' }
+];
+
+function computeKnowledgeMapStats() {
+  const mine = results.filter(r => profile?.role === 'teacher' || r.studentId === me?.uid);
+  const completedExamIds = new Set(mine.map(r => r.examId).filter(Boolean));
+  const totalAreas = Math.max(70, exams.length + lessons.length);
+  const completedAreas = Math.min(totalAreas, completedExamIds.size);
+  const progressPct = totalAreas ? Math.round((completedAreas / totalAreas) * 100) : 0;
+  const accuracyPct = mine.length
+    ? Math.round(mine.reduce((s, r) => s + (Number(r.percent) || 0), 0) / mine.length) + '%'
+    : '—';
+  return { progressPct, accuracyPct, completedAreas, totalAreas };
+}
+
+function openFeedbackModal() {
+  $('ed-feedback-modal')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="ed-feedback-modal" class="fixed inset-0 z-[120] bg-slate-900/60 flex items-center justify-center p-4 fade-in" onclick="if(event.target===this)this.remove()">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-md p-5 space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-extrabold text-base text-slate-900">Tətbiqlə bağlı rəy bildir</h3>
+          <button type="button" onclick="$('ed-feedback-modal').remove()" class="btn soft !py-1 !px-2.5 text-xs">Bağla</button>
+        </div>
+        <textarea id="ed-feedback-text" rows="4" class="input" placeholder="Təklif və ya iradınızı yazın..."></textarea>
+        <button type="button" onclick="submitFeedbackModal()" class="btn green w-full">Göndər</button>
+      </div>
+    </div>
+  `);
+}
+
+async function submitFeedbackModal() {
+  const text = ($('ed-feedback-text')?.value || '').trim();
+  if (!text) return toast('Rəy mətni boş ola bilməz.', 'error');
+  try {
+    if (db && me) {
+      await db.collection('feedbacks').add({
+        uid: me.uid,
+        name: profile?.name || '',
+        role: profile?.role || 'student',
+        text: text.slice(0, 1000),
+        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    }
+    $('ed-feedback-modal')?.remove();
+    toast('Rəyiniz qeydə alındı. Təşəkkür edirik!', 'success');
+  } catch (e) {
+    toast(friendly(e), 'error');
+  }
+}
+
+function openKnowledgeMapModal() {
+  const st = computeKnowledgeMapStats();
+  const bySubj = ED_SUBJECT_META.map(m => {
+    const subExams = exams.filter(x => x.subject === m.name);
+    const subRes = results.filter(r => (profile?.role === 'teacher' || r.studentId === me?.uid) &&
+      subExams.some(ex => ex.id === r.examId));
+    const avg = subRes.length
+      ? Math.round(subRes.reduce((s, r) => s + (Number(r.percent) || 0), 0) / subRes.length)
+      : 0;
+    return { ...m, examCount: subExams.length, avg };
+  });
+
+  $('ed-kmap-modal')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `
+    <div id="ed-kmap-modal" class="fixed inset-0 z-[120] bg-slate-900/60 flex items-center justify-center p-4 fade-in" onclick="if(event.target===this)this.remove()">
+      <div class="bg-white rounded-3xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
+        <div class="p-4 border-b border-slate-100 flex items-center justify-between">
+          <div>
+            <div class="text-[11px] font-extrabold text-pink-600 uppercase">Bilik xəritəsi</div>
+            <h3 class="font-extrabold text-lg text-slate-900">5–9-cu siniflər üzrə icmal</h3>
+          </div>
+          <button type="button" onclick="$('ed-kmap-modal').remove()" class="btn soft !py-1.5 !px-3 text-xs">Bağla</button>
+        </div>
+        <div class="p-4 overflow-y-auto space-y-3">
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="rounded-2xl bg-pink-50 p-3"><div class="font-black text-pink-700">${st.progressPct}%</div><div class="text-[11px] text-slate-500">İrəliləyiş</div></div>
+            <div class="rounded-2xl bg-indigo-50 p-3"><div class="font-black text-indigo-700">${st.accuracyPct}</div><div class="text-[11px] text-slate-500">Dəqiqlik</div></div>
+            <div class="rounded-2xl bg-emerald-50 p-3"><div class="font-black text-emerald-700">${st.completedAreas}/${st.totalAreas}</div><div class="text-[11px] text-slate-500">Sahə</div></div>
+          </div>
+          ${bySubj.map(s => `
+            <div class="rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <span class="ed-subj-icon !w-9 !h-9 !text-sm" style="background:${s.color}">${s.icon}</span>
+                <div>
+                  <div class="font-extrabold text-sm text-slate-900">${esc(s.name)}</div>
+                  <div class="text-[11px] text-slate-500">${s.examCount} sınaq</div>
+                </div>
+              </div>
+              <div class="font-black text-sm text-slate-800">${s.avg}%</div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `);
+}
+
+const normSubj = v => String(v || '').trim().toLowerCase();
+
+let subjectPageView = ''; // '' = normal, 'exams_page' = fənnin yeni səhifə kimi sınaq görünüşü
+
+function closeSubjectPage() {
+  subjectPageView = '';
+  renderPanel(false);
+}
+
+function selectSubjectFromMap(subjName) {
+  const target = String(subjName || '').trim();
+  if (!target) return;
+  subjectFilter = target;
+  tab = 'exams';
+  subjectPageView = 'exams_page';
+  renderPanel(false);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function renderSubjectExamsPage() {
+  const panel = $('dashboard-panel');
+  if (!panel || !profile) return;
+
+  const subjExams = exams.filter(x =>
+    forMe(x) &&
+    normSubj(x.subject) === normSubj(subjectFilter) &&
+    (!searchQuery ||
+      (x.title || '').toLowerCase().includes(searchQuery) ||
+      (x.grade || '').toLowerCase().includes(searchQuery)) &&
+    examHasType(x, examQType) &&
+    (examScope !== 'mistakes' || examMistakeStats(x.id).hasMistakes)
+  );
+
+  const myResultsByExam = {};
+  results.filter(r => r.studentId === me?.uid).forEach(r => {
+    if (!myResultsByExam[r.examId] || r.percent > myResultsByExam[r.examId].percent) {
+      myResultsByExam[r.examId] = r;
+    }
+  });
+
+  const meta = (typeof ED_SUBJECT_META !== 'undefined' ? ED_SUBJECT_META : []).find(m => normSubj(m.name) === normSubj(subjectFilter))
+    || { name: subjectFilter, icon: '📘', color: '#4f46e5' };
+
+  const cardsHtml = subjExams.map((x, idx) => {
+    const prev = myResultsByExam[x.id];
+    const st = examMistakeStats(x.id);
+    const matchLesson = findMatchingLessonForExam(x);
+    const qTotal = (x.questions || []).length;
+    const maxPts = getExamMaxScore(x);
+    return `
+      <article class="card flex flex-col justify-between gap-3">
+        <div>
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2.5">
+              <span class="ed-num-badge">${idx + 1}</span>
+              <div>
+                <div class="text-[11px] font-bold text-blue-700">${esc(x.grade || 'Bütün siniflər')}</div>
+                <h3 class="font-extrabold text-base text-slate-900">${esc(x.title)}</h3>
+              </div>
+            </div>
+            ${prev && profile.role === 'student'
+              ? `<span class="px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-bold shrink-0">${prev.percent}%</span>`
+              : ''}
+          </div>
+          <div class="text-xs text-slate-500 mt-2.5">
+            ⏱ ${x.duration} dəq • ❓ ${qTotal} sual • ⭐ ${maxPts} bal
+            ${st.hasMistakes ? `<span class="ml-1 text-red-600 font-bold">(${st.wrongCount} səhv/boş)</span>` : ''}
+          </div>
+        </div>
+        <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <button type="button" onclick="openKonspektModal('${matchLesson ? esc(matchLesson.id) : ''}', '${esc(x.id)}')" class="text-xs font-extrabold text-slate-700 hover:text-indigo-700">
+            📖 Konspekti aç ›
+          </button>
+          ${profile.role === 'student'
+            ? `<button type="button" onclick="beginExam('${esc(x.id)}')" class="btn green !py-2 !px-4 text-xs">${prev ? 'Yenidən işlə' : 'Sınağa başla →'}</button>`
+            : `<div class="flex flex-wrap gap-1.5">
+                ${canManage(x)
+                  ? `<button type="button" onclick="editExam('${esc(x.id)}')" class="btn green !py-1.5 !px-3 text-xs">Redaktə</button>
+                     <button type="button" onclick="showStats('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">📊</button>
+                     <button type="button" onclick="deleteDoc('exams','${esc(x.id)}')" class="btn danger !py-1.5 !px-3 text-xs">Sil</button>`
+                  : `<span class="text-xs text-slate-500">${esc(x.teacherName || '')}</span>`}
+              </div>`}
+        </div>
+      </article>`;
+  }).join('') || empty('Bu fənn üzrə uyğun sınaq tapılmadı.');
+
+  panel.innerHTML = `
+    <div id="subject-exams-page" class="space-y-4 fade-in">
+      <div class="rounded-3xl p-5 text-white shadow-sm flex flex-wrap items-center justify-between gap-3" style="background:linear-gradient(135deg,${meta.color},#0f172a)">
+        <div class="flex items-center gap-3">
+          <button type="button" onclick="closeSubjectPage()" class="btn soft !py-2 !px-3.5 text-xs">← Fənlər</button>
+          <div class="flex items-center gap-3">
+            <span class="ed-subj-icon" style="background:rgba(255,255,255,0.2)">${meta.icon}</span>
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider opacity-90">Fənn Sınaq Səhifəsi</div>
+              <h2 class="text-xl sm:text-2xl font-black">${esc(subjectFilter)} — Sınaqlar</h2>
+            </div>
+          </div>
+        </div>
+        <div class="text-right text-xs font-extrabold bg-white/15 px-3.5 py-2 rounded-2xl">
+          ${subjExams.length} sınaq
+        </div>
+      </div>
+
+      ${searchBar(subjectFilter + ' sınaqları üzrə axtar...')}
+
+      <div class="card !p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="ed-seg" role="tablist">
+            <button type="button" class="${examScope === 'all' ? 'active' : ''}" onclick="examScope='all'; renderSubjectExamsPage()">Bütün suallar</button>
+            <button type="button" class="${examScope === 'mistakes' ? 'active' : ''}" onclick="examScope='mistakes'; renderSubjectExamsPage()">Səhvlərim</button>
+          </div>
+          <div class="ed-pill-row">
+            <button type="button" class="${examQType === 'all' ? 'active' : ''}" onclick="examQType='all'; renderSubjectExamsPage()">Hamısı</button>
+            <button type="button" class="${examQType === 'choice' ? 'active' : ''}" onclick="examQType='choice'; renderSubjectExamsPage()">Qapalı</button>
+            <button type="button" class="${examQType === 'open' || examQType === 'situation' ? 'active' : ''}" onclick="examQType = examQType === 'open' ? 'situation' : 'open'; renderSubjectExamsPage()">
+              ${examQType === 'situation' ? 'Situasiya' : 'Açıq'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      ${profile.role === 'teacher' ? examForm(subjectFilter) : ''}
+
+      <div class="grid sm:grid-cols-2 gap-4">${cardsHtml}</div>
+    </div>`;
+}
+
+function injectKnowledgeMapAndSubjects() {
+  if (!profile || !$('dashboard-wrapper')) return;
+  if (tab !== 'exams' && tab !== 'lessons') return;
+
+  const anchor = $('exams-enhanced-toolbar') || $('lessons-enhanced-toolbar') || $('exams-list-container') || $('lessons-list-container');
+  if (!anchor) return;
+
+  $('ed-kmap-block')?.remove();
+
+  const st = computeKnowledgeMapStats();
+  const extraSubjects = [...new Set([...exams, ...lessons].map(x => x.subject).filter(Boolean))]
+    .filter(name => !ED_SUBJECT_META.some(m => m.name === name))
+    .map((name, i) => ({ name, icon: '📘', color: ['#0284c7', '#0d9488', '#4f46e5', '#d97706'][i % 4] }));
+  const cards = [...ED_SUBJECT_META, ...extraSubjects];
+
+  const html = `
+    <div id="ed-kmap-block">
+      <div class="ed-map-hero">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <span class="inline-block px-2.5 py-0.5 rounded-md bg-pink-600 text-white text-[10px] font-black tracking-wider uppercase">Bilik xəritəsi</span>
+            <h3 class="font-black text-base sm:text-lg text-slate-900 mt-1.5">5–9-cu sinifləri tamamla</h3>
+          </div>
+          <button type="button" onclick="openKnowledgeMapModal()" class="w-9 h-9 rounded-full bg-white border border-slate-200 flex items-center justify-center font-bold text-slate-700 hover:bg-slate-50">→</button>
+        </div>
+        <div class="ed-map-kpis">
+          <div class="ed-map-kpi"><span class="font-black text-slate-900">${st.progressPct}%</span> <span class="text-xs text-slate-500">İrəliləyiş</span></div>
+          <div class="ed-map-kpi"><span class="font-black text-slate-900">${st.accuracyPct}</span> <span class="text-xs text-slate-500">Dəqiqlik</span></div>
+          <div class="ed-map-kpi"><span class="font-black text-slate-900">${st.completedAreas}/${st.totalAreas}</span> <span class="text-xs text-slate-500">Sahə</span></div>
+        </div>
+      </div>
+
+      <button type="button" onclick="openFeedbackModal()" class="w-full mb-4 rounded-2xl bg-rose-50/80 border border-rose-100 px-4 py-3 flex items-center gap-3 text-left hover:bg-rose-50 transition">
+        <span class="w-7 h-7 rounded-full bg-rose-600 text-white flex items-center justify-center text-xs font-black">⚑</span>
+        <span class="text-sm font-bold text-slate-800">Tətbiqlə bağlı rəy bildir</span>
+      </button>
+
+      <div class="flex items-center justify-between mb-2.5">
+        <h3 class="font-black text-lg text-slate-900">Fənlərim</h3>
+        ${subjectFilter ? `<button type="button" onclick="subjectFilter=''; renderPanel(true)" class="text-xs font-extrabold text-pink-600 hover:underline">Filtrelemeni sıfırla (${esc(subjectFilter)})</button>` : ''}
+      </div>
+
+      <div class="ed-subj-grid">
+        ${cards.map(c => {
+          const isAct = subjectFilter === c.name;
+          return `
+            <button type="button" onclick="selectSubjectFromMap('${esc(c.name)}')" class="ed-subj-card ${isAct ? 'active' : ''}">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="ed-subj-icon" style="background:${c.color}">${c.icon}</span>
+                <span class="min-w-0">
+                  <span class="block font-extrabold text-sm sm:text-base text-slate-900 truncate">${esc(c.name)}</span>
+                  <span class="block text-xs text-slate-500">${exams.filter(x => forMe(x) && normSubj(x.subject) === normSubj(c.name)).length} sınaq</span>
+                </span>
+              </div>
+              <span class="text-slate-400 font-bold text-lg">›</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+
+  anchor.insertAdjacentHTML('beforebegin', html);
+}
+
+const _renderPanelBeforeMap = renderPanel;
+renderPanel = function(keepFocus = false) {
+  if (subjectPageView === 'exams_page' && subjectFilter && tab === 'exams' && profile && $('dashboard-wrapper')) {
+    renderSubjectExamsPage();
+    return;
+  }
+  _renderPanelBeforeMap(keepFocus);
+  injectKnowledgeMapAndSubjects();
+};
+</script>
+
+<script>
+// ---------- Mövzular: fənlər → fənnin mövzu izahları (sınaqlardan ayrı) ----------
+const NO_SUBJECT = 'Digər';
+const lessonSubject = l => String(l.subject || '').trim() || NO_SUBJECT;
+const visibleLessons = name => lessons.filter(l => forMe(l) && normSubj(lessonSubject(l)) === normSubj(name));
+
+// Admin hər fənnə, müəllim yalnız öz fənninə paylaşa bilər
+function canPostIn(subject) {
+  if (isAdmin) return true;
+  if (profile.role !== 'teacher' || subject === NO_SUBJECT) return false;
+  if (!profile.subject) return true;
+  const mine = normSubj(profile.subject), target = normSubj(subject);
+  return mine === target || (mine === 'tarix' && target.includes('tarix'));
+}
+
+function openLessonSubject(name) {
+  subjectFilter = name;
+  searchQuery = '';
+  renderPanel();
+  window.scrollTo({ top: 0 });
+}
+
+function lessonSubjectList() {
+  const names = [...new Set([...ED_SUBJECT_META.map(m => m.name), ...allSubjects(), ...lessons.map(lessonSubject)])];
+  const cards = names.map(name => ED_SUBJECT_META.find(m => m.name === name) || { name, icon: '📘', color: '#0284c7' });
+  // müəllimin öz fənni yuxarıda görünsün
+  if (profile.role === 'teacher' && !isAdmin && profile.subject) cards.sort((a, b) => canPostIn(b.name) - canPostIn(a.name));
+  return `
+    <h3 class="font-black text-lg text-slate-900 mb-1">📚 Mövzular</h3>
+    <p class="text-xs text-slate-500 mb-3">İzahları görmək üçün fənnə toxunun</p>
+    <div class="ed-subj-grid">
+      ${cards.map(c => `
+        <button type="button" class="ed-subj-card" data-s="${esc(c.name)}" onclick="openLessonSubject(this.dataset.s)">
+          <span class="flex items-center gap-3 min-w-0">
+            <span class="ed-subj-icon" style="background:${c.color}">${c.icon}</span>
+            <span class="min-w-0">
+              <span class="block font-extrabold text-sm text-slate-900 truncate">${esc(c.name)}</span>
+              <span class="block text-xs text-slate-500">${visibleLessons(c.name).length} mövzu</span>
+            </span>
+          </span>
+          <span class="text-slate-400 font-bold text-lg">›</span>
+        </button>`).join('')}
+    </div>`;
+}
+
+function lessonCards(openIds) {
+  const list = visibleLessons(subjectFilter).filter(l => !searchQuery ||
+    [l.title, l.grade, l.content].some(v => String(v || '').toLowerCase().includes(searchQuery)));
+  return list.map(l => `
+    <article class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+      <details class="lesson-details" data-id="${esc(l.id)}" ${openIds.has(l.id) ? 'open' : ''}>
+        <summary class="list-none cursor-pointer p-4 flex items-center gap-3">
+          <span class="min-w-0 flex-1">
+            <span class="inline-block px-2.5 py-1 rounded-full bg-quizBadgeBg text-quizBadgeText text-[11px] font-bold">${esc(l.grade || 'Ümumi')}</span>
+            <span class="block font-extrabold text-base mt-1.5">${esc(l.title)}</span>
+            <span class="block text-xs text-slate-500 mt-1">İzahı oxumaq üçün toxunun</span>
+          </span>
+          <span class="lesson-chevron text-slate-400 text-xl transition-transform">⌄</span>
+        </summary>
+        <div class="px-4 pb-4 border-t border-slate-100">
+          <div class="mt-3">${lessonBody(l)}</div>
+          ${l.filePath ? `<button type="button" data-path="${esc(l.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft mt-3">📎 Əlavə faylı aç</button>` : ''}
+        </div>
+      </details>
+      ${canManage(l) ? `
+        <div class="flex flex-wrap gap-2 px-4 pb-4">
+          <button type="button" onclick="editLesson('${esc(l.id)}')" class="btn soft">Redaktə et</button>
+          <button type="button" onclick="deleteDoc('lessons','${esc(l.id)}')" class="btn danger">Sil</button>
+        </div>` : ''}
+    </article>`).join('') || empty('Bu fənn üzrə hələ mövzu yoxdur.');
+}
+
+function renderLessonsTab() {
+  const panel = $('dashboard-panel');
+  if (!subjectFilter) { panel.innerHTML = lessonSubjectList(); return; }
+
+  // Səhifə artıq açıqdırsa, yalnız siyahını yenilə ki, yazılan forma və axtarış silinməsin
+  const page = $('subject-lessons-page');
+  if (page && page.dataset.s === subjectFilter) {
+    const openIds = new Set([...page.querySelectorAll('details[data-id][open]')].map(d => d.dataset.id));
+    $('lessons-list-container').innerHTML = lessonCards(openIds);
+    return;
+  }
+
+  panel.innerHTML = `
+    <div id="subject-lessons-page" data-s="${esc(subjectFilter)}" class="space-y-4 fade-in">
+      <div class="flex items-center gap-3">
+        <button type="button" onclick="openLessonSubject('')" class="btn soft">← Fənlər</button>
+        <h2 class="text-lg font-black">${esc(subjectFilter)}</h2>
+      </div>
+      ${canPostIn(subjectFilter) ? lessonForm(subjectFilter) : ''}
+      ${searchBar('Mövzu axtar...')}
+      <div id="lessons-list-container" class="grid sm:grid-cols-2 gap-4">${lessonCards(new Set())}</div>
+    </div>`;
+  mountEditor('lesson-content');
+}
+
+const _renderPanelBeforeLessons = renderPanel;
+renderPanel = function(keepFocus = false) {
+  if (tab === 'lessons') {
+    if (profile) renderLessonsTab();
+    return;
+  }
+  _renderPanelBeforeLessons(keepFocus);
+};
+</script>
+
+<style>
+  .rich { font-size: .875rem; line-height: 1.65; color: #334155; overflow-wrap: anywhere; }
+  .rich h3 { font-size: 1.1rem; font-weight: 800; margin: .5rem 0 .25rem; }
+  .rich ul { list-style: disc; padding-left: 1.3rem; }
+  .rich ol { list-style: decimal; padding-left: 1.3rem; }
+  .rich-edit { min-height: 180px; max-height: 45vh; overflow-y: auto; }
+  .rich-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+  .rich-bar button { min-width: 36px; height: 36px; padding: 0 8px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; font-size: 14px; cursor: pointer; }
+  .rich-bar button.on { background: #dbeafe; border-color: #2563eb; }
+  @media (max-width: 440px) { .nav-item { font-size: 8px; padding: 6px 0; min-width: 0; } }
+</style>
+<script>
+// ---------- Mətn formatlama ----------
+const RICH_TAGS = ['B','STRONG','I','EM','U','S','STRIKE','UL','OL','LI','H3','BR','DIV','P','SPAN','FONT'];
+const SAFE_COLOR = /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|[a-z]+)$/i;
+
+// Yalnız icazəli teqlər və rənglər qalır (zərərli kod işləməsin)
+function cleanHtml(html) {
+  const walk = node => [...node.childNodes].map(n => {
+    if (n.nodeType === 3) return esc(n.nodeValue);
+    if (n.nodeType !== 1 || /^(SCRIPT|STYLE)$/.test(n.tagName)) return '';
+    if (!RICH_TAGS.includes(n.tagName)) return walk(n);
+    const tag = n.tagName.toLowerCase();
+    if (tag === 'br') return '<br>';
+    const css = [];
+    const color = n.style.color || n.getAttribute('color') || '';
+    const back = n.style.backgroundColor;
+    if (SAFE_COLOR.test(color)) css.push('color:' + color);
+    if (SAFE_COLOR.test(back)) css.push('background-color:' + back);
+    if (n.style.fontWeight === 'bold') css.push('font-weight:bold');
+    if (n.style.fontStyle === 'italic') css.push('font-style:italic');
+    if ((n.style.textDecorationLine || n.style.textDecoration).includes('underline')) css.push('text-decoration:underline');
+    const out = tag === 'font' ? 'span' : tag;
+    return `<${out}${css.length ? ` style="${esc(css.join(';'))}"` : ''}>${walk(n)}</${out}>`;
+  }).join('');
+  return walk(new DOMParser().parseFromString(String(html || ''), 'text/html').body);
+}
+
+// Köhnə mövzularda html yoxdur, adi mətn göstərilir
+function lessonBody(l) {
+  return l.html ? `<div class="rich">${cleanHtml(l.html)}</div>`
+    : `<div class="rich whitespace-pre-line">${esc(l.content || '')}</div>`;
+}
+
+const richHtml = id => cleanHtml($(id + '-rich')?.innerHTML).slice(0, 200000);
+
+const RICH_BUTTONS = [
+  ['bold', '', '<b>Q</b>', 'Qalın'], ['italic', '', '<i>K</i>', 'Kursiv'], ['underline', '', '<u>A</u>', 'Altından xətt'],
+  ['strikeThrough', '', '<s>S</s>', 'Üstündən xətt'], ['formatBlock', 'h3', '<b>Başlıq</b>', 'Başlıq'],
+  ['insertUnorderedList', '', '• Siyahı', 'Nöqtəli siyahı'], ['insertOrderedList', '', '1. Siyahı', 'Nömrəli siyahı'],
+  ...[['#111827','Qara'],['#dc2626','Qırmızı'],['#2563eb','Mavi'],['#15803d','Yaşıl'],['#7c3aed','Bənövşəyi']]
+    .map(([c, n]) => ['foreColor', c, `<b style="color:${c};font-size:18px">A</b>`, n + ' yazı']),
+  ...[['#fef08a','Sarı'],['#bbf7d0','Yaşıl'],['#fbcfe8','Çəhrayı']]
+    .map(([c, n]) => ['hiliteColor', c, `<span style="background:${c};padding:2px 5px">ab</span>`, n + ' fon']),
+  ['removeFormat', '', '✖ Təmizlə', 'Formatı sil'], ['undo', '', '↩️', 'Geri'], ['redo', '', '↪️', 'İrəli']
+];
+
+function mountEditor(id, lesson) {
+  const area = $(id);
+  if (!area) return;
+  area.required = false;
+  area.hidden = true;
+  area.insertAdjacentHTML('beforebegin', `
+    <div>
+      <div class="rich-bar">${RICH_BUTTONS.map(([c, v, t, n]) =>
+        `<button type="button" data-c="${c}" data-v="${v}" title="${n}" aria-label="${n}">${t}</button>`).join('')}</div>
+      <div id="${id}-rich" class="input rich rich-edit" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Dərs mətni"></div>
+      <p class="text-[11px] text-slate-500 mt-1">Sözü seçin, sonra yuxarıdakı düyməyə toxunun.</p>
+    </div>`);
+  const ed = $(id + '-rich'), bar = ed.previousElementSibling;
+  if (lesson) ed.innerHTML = lesson.html ? cleanHtml(lesson.html) : esc(lesson.content || '').replace(/\n/g, '<br>');
+  const sync = () => { area.value = ed.innerText.trim(); };
+  sync();
+  ed.addEventListener('input', sync);
+  // Yapışdırılan mətn kənar formatsız gəlsin
+  ed.addEventListener('paste', e => {
+    e.preventDefault();
+    document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+  });
+  // Düyməyə toxunanda seçilmiş mətn itməsin
+  bar.addEventListener('pointerdown', e => e.preventDefault());
+  bar.addEventListener('mousedown', e => e.preventDefault());
+  bar.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    ed.focus();
+    const cmd = b.dataset.c;
+    let value = b.dataset.v;
+    if (cmd === 'formatBlock' && document.queryCommandValue('formatBlock').toLowerCase() === 'h3') value = 'div';
+    document.execCommand('styleWithCSS', false, cmd === 'foreColor' || cmd === 'hiliteColor');
+    document.execCommand(cmd, false, value);
+    sync();
+  });
+  area.form.addEventListener('reset', () => { ed.innerHTML = ''; area.value = ''; });
+}
+</script>
+
+<script>
+window.addEventListener('error', (e) => {
+  try { if (typeof toast === 'function') toast('Xəta baş verdi: ' + (e.message || 'naməlum'), 'error'); } catch (_) {}
+});
+window.addEventListener('unhandledrejection', (e) => {
+  try { if (typeof toast === 'function') toast('Sorğu xətası baş verdi.', 'error'); } catch (_) {}
+});
+</script>
 </body>
 </html>
