@@ -72,15 +72,15 @@ tailwind.config = {
   #dashboard-tabs {
     position: fixed; bottom: 0; left: 0; right: 0; z-index: 50;
     background: #fff; border-top: 1px solid #e2e8f0;
-    display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px;
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
     box-shadow: 0 -4px 18px rgba(15, 23, 42, .08);
   }
   #dashboard-panel { padding-bottom: 84px; }
   .nav-item {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 2px; padding: 6px 4px; border-radius: 12px;
-    font-size: 10.5px; font-weight: 800; color: #64748b; transition: all .15s;
+    gap: 2px; padding: 6px 2px; border-radius: 12px;
+    font-size: 9.5px; font-weight: 800; color: #64748b; transition: all .15s;
   }
   .nav-icon { font-size: 18px; line-height: 1.1; }
   .nav-item.active { background: #e8f5ed; color: #16803f; }
@@ -759,13 +759,22 @@ function openDashboard() {
 }
 
 function renderTabs() {
+  const isTeacher = profile?.role === 'teacher';
   const arr = [
     ['exams', '📝', 'Sınaqlar'],
     ['lessons', '📚', 'Mövzular'],
     ['games', '🎮', 'Oyunlar'],
-    ['results', '🏆', 'Nəticələr']
+    ['results', '🏆', 'Nəticələr'],
+    ['dim', '🧮', 'Bal']
   ];
-  $('dashboard-tabs').innerHTML = arr.map(([k, ic, v]) =>
+  if (isTeacher) {
+    arr.push(['gradebook', '📊', 'Qiymət']);
+  }
+  const tabsEl = $('dashboard-tabs');
+  if (tabsEl) {
+    tabsEl.style.gridTemplateColumns = isTeacher ? 'repeat(8, 1fr)' : 'repeat(7, 1fr)';
+  }
+  tabsEl.innerHTML = arr.map(([k, ic, v]) =>
     `<button onclick="setTab('${k}')" class="nav-item ${tab === k ? 'active' : ''}">
       <span class="nav-icon">${ic}</span><span>${v}</span>
     </button>`
@@ -3386,6 +3395,623 @@ const _baseRenderPanel = renderPanel;
 renderPanel = function(keepFocus = false) {
   _baseRenderPanel(keepFocus);
   injectWeeklyBanners();
+};
+</script>
+
+
+<script>
+// ---------- 7-ci Bölmə: DİM (TQDK) Bal Hesablama Sistemi ----------
+const DIM_GROUPS = {
+  I:   ['Riyaziyyat', 'Fizika', 'İnformatika'],
+  II:  ['Coğrafiya', 'Tarix', 'Riyaziyyat'],
+  III: ['Azərbaycan dili', 'Tarix', 'Ədəbiyyat'],
+  IV:  ['Biologiya', 'Kimya', 'Fizika'],
+  V:   ['Ana dili', 'Riyaziyyat', 'Xarici dil']
+};
+
+let dimState = { view: 'home', group: 'II', lang: 'AZ' };
+
+function dimHistoryKey() {
+  return 'edusinaq_dim_history_' + (me?.uid || 'guest');
+}
+
+function getDimHistory() {
+  try { return JSON.parse(localStorage.getItem(dimHistoryKey()) || '[]'); }
+  catch { return []; }
+}
+
+function saveDimHistory(entry) {
+  const list = [entry, ...getDimHistory()].slice(0, 30);
+  try { localStorage.setItem(dimHistoryKey(), JSON.stringify(list)); } catch {}
+  if (me && db) {
+    db.collection('dim_calculations').add({
+      ...entry,
+      uid: me.uid,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(() => {});
+  }
+}
+
+function renderDimPanel() {
+  const p = $('dashboard-panel');
+  if (!p) return;
+
+  if (dimState.view === 'home') {
+    p.innerHTML = `
+      <div class="rounded-3xl p-6 text-white shadow-sm mb-5" style="background:#172554">
+        <div class="flex items-center justify-between gap-3 mb-6">
+          <h2 class="text-xl sm:text-2xl font-extrabold">Balların hesablanması</h2>
+          <button type="button" onclick="dimState.lang = dimState.lang === 'AZ' ? 'RU' : 'AZ'; renderDimPanel()"
+            class="px-3 py-1.5 rounded-xl bg-white/15 font-extrabold text-xs">
+            ${dimState.lang === 'AZ' ? 'RU 🇷🇺' : 'AZ 🇦🇿'}
+          </button>
+        </div>
+        <div class="max-w-md mx-auto space-y-3 py-4">
+          <button type="button" onclick="dimState.view='groups'; renderDimPanel()"
+            class="w-full py-3.5 px-5 rounded-xl font-bold text-white shadow" style="background:#9d174d">
+            Ali ixtisas imtahanları
+          </button>
+          <button type="button" onclick="dimState.view='secondary'; renderDimPanel()"
+            class="w-full py-3.5 px-5 rounded-xl font-bold text-white shadow" style="background:#9d174d">
+            Orta ixtisas imtahanları
+          </button>
+          <button type="button" onclick="dimState.view='history'; renderDimPanel()"
+            class="w-full py-3.5 px-5 rounded-xl font-bold text-white shadow" style="background:#9d174d">
+            Nəticələr
+          </button>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (dimState.view === 'groups') {
+    p.innerHTML = `
+      <div class="rounded-3xl p-6 text-white shadow-sm mb-5" style="background:#172554">
+        <div class="flex items-center gap-3 mb-6">
+          <button type="button" onclick="dimState.view='home'; renderDimPanel()" class="btn soft !py-1.5 !px-3">←</button>
+          <h2 class="text-xl font-extrabold">Balların hesablanması</h2>
+        </div>
+        <div class="text-center text-lg sm:text-xl font-bold mb-6">İxtisasınıza uyğun qrupu seçin</div>
+        <div class="grid grid-cols-2 gap-3 max-w-md mx-auto">
+          ${['I','II','III','IV','V'].map((g, idx) => `
+            <button type="button" onclick="dimState.group='${g}'; dimState.view='calc'; renderDimPanel()"
+              class="py-3 px-4 rounded-xl bg-white text-slate-900 font-extrabold shadow ${idx === 4 ? 'col-span-2 mx-auto min-w-[180px]' : ''}">
+              ${g} Qrup
+            </button>`).join('')}
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (dimState.view === 'secondary') {
+    p.innerHTML = `
+      <div class="card space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-lg font-extrabold">Orta ixtisas imtahanları (Buraxılış balı)</h2>
+          <button type="button" onclick="dimState.view='home'; renderDimPanel()" class="btn soft">← Geri</button>
+        </div>
+        <div class="grid sm:grid-cols-3 gap-3">
+          <label class="text-xs font-bold">Ana dili balı (0-100)<input id="sec-az" type="number" min="0" max="100" step="0.5" value="0" class="input mt-1"></label>
+          <label class="text-xs font-bold">Riyaziyyat balı (0-100)<input id="sec-math" type="number" min="0" max="100" step="0.5" value="0" class="input mt-1"></label>
+          <label class="text-xs font-bold">Xarici dil balı (0-100)<input id="sec-lang" type="number" min="0" max="100" step="0.5" value="0" class="input mt-1"></label>
+        </div>
+        <button type="button" onclick="calcSecondaryDim()" class="btn green">Hesabla</button>
+        <div id="dim-calc-output" class="font-extrabold text-lg text-emerald-700"></div>
+      </div>`;
+    return;
+  }
+
+  if (dimState.view === 'history') {
+    const list = getDimHistory();
+    p.innerHTML = `
+      <div class="card space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-lg font-extrabold">Yadda saxlanan DİM nəticələri</h2>
+          <button type="button" onclick="dimState.view='home'; renderDimPanel()" class="btn soft">← Geri</button>
+        </div>
+        ${list.length ? list.map(item => `
+          <div class="rounded-2xl border border-slate-200 p-3 flex items-center justify-between gap-3">
+            <div>
+              <div class="font-extrabold text-sm">${esc(item.label)}</div>
+              <div class="text-xs text-slate-500">${esc(item.date)}</div>
+            </div>
+            <div class="text-right font-black text-emerald-700">${item.total} bal</div>
+          </div>`).join('') : '<p class="text-sm text-slate-500">Hələ hesablanmış nəticə yoxdur.</p>'}
+      </div>`;
+    return;
+  }
+
+  const subjects = DIM_GROUPS[dimState.group] || DIM_GROUPS.II;
+  p.innerHTML = `
+    <div class="rounded-3xl overflow-hidden border border-slate-200 bg-white shadow-sm">
+      <div class="px-5 py-3.5 text-white flex items-center justify-between" style="background:#172554">
+        <div class="flex items-center gap-3">
+          <button type="button" onclick="dimState.view='groups'; renderDimPanel()" class="btn soft !py-1 !px-2.5 text-xs">←</button>
+          <span class="font-extrabold">${dimState.group} Qrup — Balların hesablanması</span>
+        </div>
+      </div>
+
+      <div class="p-5 space-y-5">
+        <div>
+          <h3 class="text-xl font-black text-center" style="color:#172554">Buraxılış İmtahanının Nəticəsi</h3>
+          <div class="text-xs text-slate-600 mt-2 leading-relaxed space-y-1.5">
+            <p class="font-semibold text-slate-800">Diqqət! "Açıq (yazılı)" pəncərəsi yalnız riyaziyyat fənninə aiddir, bu pəncərədə həllinin yazılması tələb olunan 7 açıq tapşırığın cavablarını qeyd edin, digər ənənəvi formada olan 5 açıq tapşırığın düzgün cavablarını "Açıq" pəncərəsində qeyd edin.</p>
+          </div>
+          <div class="mt-3 rounded-2xl overflow-hidden text-white" style="background:#172554">
+            <div class="grid grid-cols-4 gap-2 px-4 py-2.5 text-xs font-bold" style="background:#9d174d">
+              <div>Fənn</div><div>Qapalı</div><div>Açıq</div><div>Açıq (yazılı)</div>
+            </div>
+            <div class="grid grid-cols-4 gap-2 px-4 py-2.5 items-center text-sm">
+              <div>Ana dili</div>
+              <input id="b-az-c" type="number" min="0" max="20" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+              <input id="b-az-o" type="number" min="0" max="10" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+              <div></div>
+            </div>
+            <div class="grid grid-cols-4 gap-2 px-4 py-2.5 items-center text-sm">
+              <div>Riyaziyyat</div>
+              <input id="b-m-c" type="number" min="0" max="13" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+              <input id="b-m-o" type="number" min="0" max="5" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+              <input id="b-m-w" type="number" min="0" max="7" step="0.5" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+            </div>
+            <div class="grid grid-cols-4 gap-2 px-4 py-2.5 items-center text-sm">
+              <div>Xarici dil</div>
+              <input id="b-l-c" type="number" min="0" max="23" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+              <input id="b-l-o" type="number" min="0" max="7" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+              <div></div>
+            </div>
+            <div class="px-4 py-3 flex justify-between items-center font-extrabold border-t border-white/10">
+              <span>Buraxılış İmtahanı Üzrə Nəticə:</span>
+              <span id="dim-buraxilis-total" class="text-lg">0 / 300</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-xl font-black text-center" style="color:#172554">Qəbul İmtahanının Nəticəsi</h3>
+          <div class="text-xs text-slate-600 mt-2 leading-relaxed space-y-1.5">
+            <p class="font-semibold text-slate-800">Diqqət! Açıq tipli sualların yanlış cavablarını "Səhv" pəncərəsinə əlavə etməyin.</p>
+            <p>Qeyd: Açıq tipli tapşırıqlardan situasiya əsasında həllinin yazılması tələb olunan 3 tapşırıq 0, 0.5 və ya 1 balla qiymətləndirilir. Cavab tam düz olduqda 1 bal, yarı düz olduqda 0.5 bal, tamamilə səhv olduqda isə 0 bal ilə qiymətləndirilir. "Situasiya" pəncərəsinə düzgün cavabların sayını yox, yığdığınız balınızı qeyd etməlisiniz! Məsələn, hər 3 sualdan 0.5 bal yığdığınız halda siz 3×0.5 = 1.5 bal qazanırsınız və "Situasiya" pəncərəsinə "1.5" daxil etməlisiniz.</p>
+          </div>
+          <div class="mt-3 rounded-2xl overflow-hidden text-white" style="background:#172554">
+            <div class="grid grid-cols-5 gap-2 px-4 py-2.5 text-xs font-bold" style="background:#9d174d">
+              <div>Fənn</div><div>Düz</div><div>Səhv</div><div>Açıq düz</div><div>Situasiya</div>
+            </div>
+            ${subjects.map((sub, i) => `
+              <div class="grid grid-cols-5 gap-2 px-4 py-2.5 items-center text-sm">
+                <div class="truncate">${esc(sub)}</div>
+                <input id="q-d-${i}" type="number" min="0" max="30" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+                <input id="q-s-${i}" type="number" min="0" max="30" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+                <input id="q-o-${i}" type="number" min="0" max="15" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+                <input id="q-sit-${i}" type="number" min="0" max="10" step="0.5" value="0" class="input !py-1.5 text-slate-900" oninput="calcDimScore()">
+              </div>`).join('')}
+            <div class="px-4 py-3 flex justify-between items-center font-extrabold border-t border-white/10">
+              <span>Qəbul İmtahanı Üzrə Nəticə:</span>
+              <span id="dim-qebul-total" class="text-lg">0 / 400</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <div id="dim-grand-total" class="text-xl font-black text-slate-900">Yekun: 0 / 700</div>
+          <button type="button" onclick="calculateAndShowDim()" class="btn green !px-6">Hesabla</button>
+        </div>
+      </div>
+    </div>`;
+  calcDimScore();
+}
+
+function calcDimScore() {
+  const n = id => Math.max(0, Number($(id)?.value) || 0);
+  const azClosed = Math.min(20, n('b-az-c'));
+  const azOpen   = Math.min(10, n('b-az-o'));
+  const azPts = Math.min(100, (azClosed + azOpen) * (100 / 30));
+
+  const mClosed  = Math.min(13, n('b-m-c'));
+  const mOpen    = Math.min(5,  n('b-m-o'));
+  const mWritten = Math.min(7,  n('b-m-w'));
+  // 7 yazılı tapşırıq (hər biri 2 bal ekvivalenti = 14) + 13 qapalı + 5 açıq = 32
+  const mPts = Math.min(100, (mClosed + mOpen + mWritten * 2) * (100 / 32));
+
+  const lClosed = Math.min(23, n('b-l-c'));
+  const lOpen   = Math.min(7,  n('b-l-o'));
+  const lPts = Math.min(100, (lClosed + lOpen) * (100 / 30));
+
+  const buraxilis = Math.min(300, roundPts(azPts + mPts + lPts));
+
+  let qebul = 0;
+  for (let i = 0; i < 3; i++) {
+    const netClosed = Math.max(0, n(`q-d-${i}`) - n(`q-s-${i}`) * 0.25);
+    const subjRaw = netClosed + n(`q-o-${i}`) + n(`q-sit-${i}`);
+    qebul += subjRaw * (400 / 300);
+  }
+  qebul = Math.min(400, roundPts(qebul));
+  const total = roundPts(buraxilis + qebul);
+
+  if ($('dim-buraxilis-total')) $('dim-buraxilis-total').textContent = `${buraxilis} / 300`;
+  if ($('dim-qebul-total')) $('dim-qebul-total').textContent = `${qebul} / 400`;
+  if ($('dim-grand-total')) $('dim-grand-total').textContent = `Yekun: ${total} / 700`;
+  return { buraxilis, qebul, total };
+}
+
+function calcSecondaryDim() {
+  const sum = roundPts(
+    Math.min(100, Math.max(0, Number($('sec-az')?.value) || 0)) +
+    Math.min(100, Math.max(0, Number($('sec-math')?.value) || 0)) +
+    Math.min(100, Math.max(0, Number($('sec-lang')?.value) || 0))
+  );
+  $('dim-calc-output').textContent = `Orta ixtisas üzrə nəticə: ${sum} / 300`;
+  toast(`Orta ixtisas üzrə nəticə: ${sum} / 300`, 'success');
+}
+
+function calculateAndShowDim() {
+  const { buraxilis, qebul, total } = calcDimScore();
+  toast(`Buraxılış: ${buraxilis} · Qəbul: ${qebul} · Yekun: ${total} / 700`, 'success');
+}
+
+const _renderPanelBeforeDim = renderPanel;
+renderPanel = function(keepFocus = false) {
+  if (tab === 'dim') {
+    if (!profile || !$('dashboard-wrapper')) return;
+    renderDimPanel();
+    injectWeeklyBanners();
+    return;
+  }
+  _renderPanelBeforeDim(keepFocus);
+};
+</script>
+
+
+<script>
+// ---------- 8-ci Bölmə (Yalnız Müəllimlər): Yarımillik Hesablama Modulu ----------
+let gbState = {
+  view: 'home',
+  ksqCount: 3,
+  ksqValues: [85, 90, 88],
+  bsqValue: 92,
+  sem1Score: 89,
+  sem2Score: 91,
+  lastCalc: null
+};
+
+function gbStorageKey() {
+  return 'edusinaq_gradebook_v2_' + (me?.uid || 'guest');
+}
+
+function loadGbState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(gbStorageKey()) || 'null');
+    if (saved && typeof saved === 'object') {
+      gbState = {
+        ...gbState,
+        ...saved,
+        ksqCount: Math.max(1, Math.min(10, Number(saved.ksqCount) || 3)),
+        ksqValues: Array.isArray(saved.ksqValues) ? saved.ksqValues : [85, 90, 88]
+      };
+    }
+  } catch {}
+}
+
+function persistGbState() {
+  try {
+    localStorage.setItem(gbStorageKey(), JSON.stringify({
+      ksqCount: gbState.ksqCount,
+      ksqValues: gbState.ksqValues,
+      bsqValue: gbState.bsqValue,
+      sem1Score: gbState.sem1Score,
+      sem2Score: gbState.sem2Score,
+      lastCalc: gbState.lastCalc
+    }));
+  } catch {}
+}
+
+function syncKsqArray(count) {
+  const n = Math.max(1, Math.min(10, Number(count) || 1));
+  gbState.ksqCount = n;
+  const arr = [...(gbState.ksqValues || [])];
+  while (arr.length < n) arr.push(80);
+  gbState.ksqValues = arr.slice(0, n);
+}
+
+function scoreToGrade(val) {
+  const score = Math.round(Number(val) || 0);
+  if (score >= 81) return 5;
+  if (score >= 61) return 4;
+  if (score >= 31) return 3;
+  return 2;
+}
+
+function computeSemesterFromInputs() {
+  syncKsqArray(gbState.ksqCount);
+  const nums = gbState.ksqValues.slice(0, gbState.ksqCount).map(v => Math.max(0, Math.min(100, Number(v) || 0)));
+  const ksqAvg = nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0;
+  const bsq = Math.max(0, Math.min(100, Number(gbState.bsqValue) || 0));
+  const raw = ksqAvg * 0.4 + bsq * 0.6;
+  const rounded = Math.round(raw);
+  const grade = scoreToGrade(rounded);
+  return {
+    ksqCount: gbState.ksqCount,
+    nums,
+    ksqAvg: roundPts(ksqAvg),
+    bsq: roundPts(bsq),
+    raw: roundPts(raw),
+    rounded,
+    grade
+  };
+}
+
+function renderTeacherGradebook() {
+  const p = $('dashboard-panel');
+  if (!p) return;
+  if (profile?.role !== 'teacher') {
+    setTab('exams');
+    return;
+  }
+  loadGbState();
+  syncKsqArray(gbState.ksqCount);
+
+  const headerBanner = `
+    <div class="rounded-3xl p-5 text-white shadow-sm mb-5" style="background:linear-gradient(135deg,#0f766e,#0e7490)">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="text-xs font-bold uppercase tracking-wider opacity-85">Müəllim Paneli • 8-ci Bölmə</div>
+          <h2 class="text-xl sm:text-2xl font-black mt-0.5">Xoş gördük, ${esc(profile.name || 'Müəllim')}.</h2>
+          <p class="text-xs opacity-90 mt-1">Yarımillik qiymətləndirmə kalkulyatoru (KSQ sayı, damalar, BSQ və bal hesablama)</p>
+        </div>
+        ${gbState.view !== 'home' ? `<button type="button" onclick="gbState.view='home'; renderTeacherGradebook()" class="btn soft !py-2 !px-4 text-xs">← Əsas menyu</button>` : ''}
+      </div>
+    </div>`;
+
+  if (gbState.view === 'home') {
+    p.innerHTML = headerBanner + `
+      <div class="grid sm:grid-cols-2 gap-4">
+        <button type="button" onclick="gbState.view='semester'; renderTeacherGradebook()" class="card text-left hover:border-teal-400 hover:shadow-md transition flex items-center gap-4">
+          <div class="w-12 h-12 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center text-2xl shrink-0">🗓</div>
+          <div>
+            <div class="font-black text-base text-slate-900">Yarımillik qiymətləndirmə</div>
+            <div class="text-xs text-slate-500 mt-0.5">KSQ sayını seç, damaları doldur, BSQ yaz və balı hesabla</div>
+          </div>
+        </button>
+        <button type="button" onclick="gbState.view='annual'; renderTeacherGradebook()" class="card text-left hover:border-teal-400 hover:shadow-md transition flex items-center gap-4">
+          <div class="w-12 h-12 rounded-2xl bg-cyan-50 text-cyan-700 flex items-center justify-center text-2xl shrink-0">🏅</div>
+          <div>
+            <div class="font-black text-base text-slate-900">İllik qiymətləndirmə</div>
+            <div class="text-xs text-slate-500 mt-0.5">I və II yarımil ballarının orta illik nəticəsi</div>
+          </div>
+        </button>
+        <button type="button" onclick="gbState.view='test'; renderTeacherGradebook()" class="card text-left hover:border-teal-400 hover:shadow-md transition flex items-center gap-4">
+          <div class="w-12 h-12 rounded-2xl bg-sky-50 text-sky-700 flex items-center justify-center text-2xl shrink-0">❓</div>
+          <div>
+            <div class="font-black text-base text-slate-900">Test qiymətləndirmə</div>
+            <div class="text-xs text-slate-500 mt-0.5">Sınaq nəticələri üzrə ballar və faiz</div>
+          </div>
+        </button>
+        <button type="button" onclick="gbState.view='quality'; renderTeacherGradebook()" class="card text-left hover:border-teal-400 hover:shadow-md transition flex items-center gap-4">
+          <div class="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center text-2xl shrink-0">📊</div>
+          <div>
+            <div class="font-black text-base text-slate-900">Keyfiyyət və Müvəffəqiyyət faizi</div>
+            <div class="text-xs text-slate-500 mt-0.5">Yarımillik nəticəyə əsasən 5/4 və 5/4/3 göstəriciləri</div>
+          </div>
+        </button>
+      </div>`;
+    return;
+  }
+
+  if (gbState.view === 'semester') {
+    const calc = gbState.lastCalc || computeSemesterFromInputs();
+    const ksqBoxes = Array.from({ length: gbState.ksqCount }, (_, i) => `
+      <label class="block text-xs font-bold text-slate-700">
+        KSQ ${i + 1}
+        <input type="number" min="0" max="100" step="0.5"
+          class="input mt-1 text-center font-extrabold"
+          value="${esc(gbState.ksqValues[i] ?? 0)}"
+          oninput="setGbKsqValue(${i}, this.value)">
+      </label>`).join('');
+
+    p.innerHTML = headerBanner + `
+      <div class="card space-y-5 max-w-2xl mx-auto">
+        <div>
+          <h3 class="font-extrabold text-lg text-slate-900">Yarımillik qiymətləndirmə kalkulyatoru</h3>
+          <p class="text-xs text-slate-500 mt-0.5">Neçə KSG keçirilibsə seçin, açılan damaları yazın, BSQ-ni daxil edin və <b>Hesabla</b> düyməsinə basın.</p>
+        </div>
+
+        <div class="grid sm:grid-cols-2 gap-4">
+          <label class="block text-xs font-bold text-slate-700">
+            Keçirilən KSG sayı
+            <select id="gb-ksq-count" class="input mt-1 font-bold" onchange="setGbKsqCount(this.value)">
+              ${[1,2,3,4,5,6,7,8,9,10].map(n => `<option value="${n}" ${gbState.ksqCount === n ? 'selected' : ''}>${n} KSG</option>`).join('')}
+            </select>
+          </label>
+          <label class="block text-xs font-bold text-slate-700">
+            BSQ balı (0–100)
+            <input id="gb-bsq-input" type="number" min="0" max="100" step="0.5"
+              class="input mt-1 font-extrabold"
+              value="${esc(gbState.bsqValue ?? 0)}"
+              oninput="setGbBsqValue(this.value)">
+          </label>
+        </div>
+
+        <div>
+          <div class="text-xs font-bold text-slate-700 mb-2">KSQ damaları (${gbState.ksqCount} ədəd)</div>
+          <div id="gb-ksq-boxes" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+            ${ksqBoxes}
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-3 pt-1">
+          <button type="button" onclick="calculateAndShowSemester()" class="btn green !px-6 !py-3">Hesabla</button>
+          <button type="button" onclick="resetGbInputs()" class="btn soft !px-5 !py-3">Təmizlə</button>
+        </div>
+
+        <div id="gb-calc-result" class="rounded-2xl bg-slate-50 border border-slate-200 p-4">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+            <div class="rounded-xl bg-white p-3 border border-slate-100">
+              <div class="text-[11px] text-slate-500 font-bold">KSQ orta</div>
+              <div id="gb-out-ksq" class="text-xl font-black text-slate-900 mt-0.5">${calc.ksqAvg}</div>
+            </div>
+            <div class="rounded-xl bg-white p-3 border border-slate-100">
+              <div class="text-[11px] text-slate-500 font-bold">BSQ</div>
+              <div id="gb-out-bsq" class="text-xl font-black text-slate-900 mt-0.5">${calc.bsq}</div>
+            </div>
+            <div class="rounded-xl bg-white p-3 border border-slate-100">
+              <div class="text-[11px] text-slate-500 font-bold">Yarımillik bal</div>
+              <div id="gb-out-score" class="text-xl font-black text-teal-700 mt-0.5">${calc.rounded}</div>
+            </div>
+            <div class="rounded-xl bg-white p-3 border border-slate-100">
+              <div class="text-[11px] text-slate-500 font-bold">Qiymət</div>
+              <div id="gb-out-grade" class="text-xl font-black text-emerald-700 mt-0.5">${calc.grade}</div>
+            </div>
+          </div>
+          <div id="gb-out-formula" class="text-xs text-slate-500 mt-3 text-center">
+            Formula: (${calc.ksqAvg} × 0.4) + (${calc.bsq} × 0.6) = ${calc.raw} → <b>${calc.rounded} bal</b>
+          </div>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (gbState.view === 'annual') {
+    const s1 = Math.max(0, Math.min(100, Number(gbState.sem1Score) || 0));
+    const s2 = Math.max(0, Math.min(100, Number(gbState.sem2Score) || 0));
+    const avg = Math.round((s1 + s2) / 2);
+    const grade = scoreToGrade(avg);
+    p.innerHTML = headerBanner + `
+      <div class="card space-y-4 max-w-xl mx-auto">
+        <h3 class="font-extrabold text-lg">İllik qiymətləndirmə hesablama</h3>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="text-xs font-bold">I yarımil balı
+            <input id="gb-sem1-input" type="number" min="0" max="100" class="input mt-1 font-extrabold" value="${s1}" oninput="gbState.sem1Score=Number(this.value)||0; persistGbState()">
+          </label>
+          <label class="text-xs font-bold">II yarımil balı
+            <input id="gb-sem2-input" type="number" min="0" max="100" class="input mt-1 font-extrabold" value="${s2}" oninput="gbState.sem2Score=Number(this.value)||0; persistGbState()">
+          </label>
+        </div>
+        <div class="flex flex-wrap gap-3 pt-1">
+          <button type="button" onclick="calculateAndShowAnnual()" class="btn green !px-6 !py-3">Hesabla</button>
+          <button type="button" onclick="resetAnnualInputs()" class="btn soft !px-5 !py-3">Təmizlə</button>
+        </div>
+        <div id="gb-annual-result" class="rounded-2xl bg-cyan-50 border border-cyan-200 p-4 text-center">
+          <div class="text-xs font-bold text-cyan-800">Orta illik nəticə</div>
+          <div id="gb-annual-score" class="text-4xl font-black text-cyan-700 mt-1">${avg} bal</div>
+          <div id="gb-annual-grade" class="text-sm font-extrabold text-slate-800 mt-1">Qiymət: ${grade}</div>
+        </div>
+      </div>`;
+    return;
+  }
+
+  if (gbState.view === 'test') {
+    const visibleResults = results.filter(r => r.studentId);
+    p.innerHTML = headerBanner + `
+      <div class="card overflow-x-auto">
+        <h3 class="font-extrabold text-lg mb-3">Test qiymətləndirmə (Sınaq nəticələri)</h3>
+        <table class="w-full text-left text-sm min-w-[480px]">
+          <thead class="bg-slate-50 text-slate-600 text-xs">
+            <tr><th class="p-2.5">Sınaq</th><th class="p-2.5">Düzgün</th><th class="p-2.5">Bal</th><th class="p-2.5">Faiz</th></tr>
+          </thead>
+          <tbody>
+            ${visibleResults.slice(0, 30).map(r => {
+              const sc = getResultScores(r);
+              return `
+              <tr class="border-t border-slate-100">
+                <td class="p-2.5">${esc(r.examTitle || '—')}</td>
+                <td class="p-2.5">${r.correct}/${r.total}</td>
+                <td class="p-2.5 font-bold">${sc.score}/${sc.maxScore}</td>
+                <td class="p-2.5 font-extrabold text-emerald-700">${Number(r.percent) || 0}%</td>
+              </tr>`;
+            }).join('') || `<tr><td class="p-4 text-slate-500" colspan="4">Hələ sınaq nəticəsi yoxdur.</td></tr>`}
+          </tbody>
+        </table>
+      </div>`;
+    return;
+  }
+
+  const calc = gbState.lastCalc || computeSemesterFromInputs();
+  const quality = calc.grade >= 4 ? 100 : 0;
+  const success = calc.grade >= 3 ? 100 : 0;
+
+  p.innerHTML = headerBanner + `
+    <div class="grid sm:grid-cols-2 gap-4">
+      <div class="card text-center">
+        <div class="text-xs font-bold text-slate-500">Keyfiyyət göstəricisi (4 və 5)</div>
+        <div class="text-4xl font-black text-emerald-600 mt-2">${quality}%</div>
+        <div class="text-xs text-slate-400 mt-1">Cari yarımillik qiymət: ${calc.grade}</div>
+      </div>
+      <div class="card text-center">
+        <div class="text-xs font-bold text-slate-500">Müvəffəqiyyət göstəricisi (3, 4 və 5)</div>
+        <div class="text-4xl font-black text-cyan-600 mt-2">${success}%</div>
+        <div class="text-xs text-slate-400 mt-1">Cari yarımillik bal: ${calc.rounded}</div>
+      </div>
+    </div>`;
+}
+
+function setGbKsqCount(val) {
+  syncKsqArray(Number(val) || 1);
+  persistGbState();
+  renderTeacherGradebook();
+}
+
+function setGbKsqValue(idx, val) {
+  syncKsqArray(gbState.ksqCount);
+  gbState.ksqValues[idx] = val === '' ? 0 : Number(val);
+  persistGbState();
+}
+
+function setGbBsqValue(val) {
+  gbState.bsqValue = val === '' ? 0 : Number(val);
+  persistGbState();
+}
+
+function calculateAndShowSemester() {
+  const calc = computeSemesterFromInputs();
+  gbState.lastCalc = calc;
+  gbState.sem1Score = calc.rounded;
+  persistGbState();
+  if ($('gb-out-ksq')) $('gb-out-ksq').textContent = String(calc.ksqAvg);
+  if ($('gb-out-bsq')) $('gb-out-bsq').textContent = String(calc.bsq);
+  if ($('gb-out-score')) $('gb-out-score').textContent = String(calc.rounded);
+  if ($('gb-out-grade')) $('gb-out-grade').textContent = String(calc.grade);
+  if ($('gb-out-formula')) {
+    $('gb-out-formula').innerHTML = `Formula: (${calc.ksqAvg} × 0.4) + (${calc.bsq} × 0.6) = ${calc.raw} → <b>${calc.rounded} bal</b>`;
+  }
+  toast(`Yarımillik bal: ${calc.rounded} (Qiymət: ${calc.grade})`, 'success');
+}
+
+function calculateAndShowAnnual() {
+  const s1 = Math.max(0, Math.min(100, Number($('gb-sem1-input')?.value ?? gbState.sem1Score) || 0));
+  const s2 = Math.max(0, Math.min(100, Number($('gb-sem2-input')?.value ?? gbState.sem2Score) || 0));
+  gbState.sem1Score = s1;
+  gbState.sem2Score = s2;
+  const avg = Math.round((s1 + s2) / 2);
+  const grade = scoreToGrade(avg);
+  persistGbState();
+  if ($('gb-annual-score')) $('gb-annual-score').textContent = `${avg} bal`;
+  if ($('gb-annual-grade')) $('gb-annual-grade').textContent = `Qiymət: ${grade}`;
+  toast(`İllik bal: ${avg} (Qiymət: ${grade})`, 'success');
+}
+
+function resetAnnualInputs() {
+  gbState.sem1Score = 0;
+  gbState.sem2Score = 0;
+  persistGbState();
+  renderTeacherGradebook();
+}
+
+function resetGbInputs() {
+  gbState.ksqCount = 3;
+  gbState.ksqValues = [0, 0, 0];
+  gbState.bsqValue = 0;
+  gbState.lastCalc = null;
+  persistGbState();
+  renderTeacherGradebook();
+}
+
+const _renderPanelBeforeGb = renderPanel;
+renderPanel = function(keepFocus = false) {
+  if (tab === 'gradebook') {
+    if (!profile || !$('dashboard-wrapper')) return;
+    renderTeacherGradebook();
+    return;
+  }
+  _renderPanelBeforeGb(keepFocus);
 };
 </script>
 
