@@ -6003,32 +6003,43 @@ function editMock(id) {
   if (!md.students.length) md.students.push(newMockStudent());
   sheet(m ? 'İmtahanı redaktə et' : 'Yeni imtahan', '<form id="mock-form" class="space-y-2" onsubmit="saveMock(event)"></form>');
   const form = $('mock-form');
-  form.closest('.sheet').querySelector('button').onclick = () => { if (confirm('Yadda saxlanmamış dəyişikliklər itəcək. Bağlansın?')) form.closest('.sheet').remove(); };
+  form.closest('.sheet').querySelector('button').onclick = async () => {
+    if (await askConfirm('Yadda saxlanmamış dəyişikliklər itəcək.', { title: 'Bağlansın?', okText: 'Bağla', danger: true })) form.closest('.sheet').remove();
+  };
   drawMockForm();
 }
 const newMockStudent = () => ({ first: '', last: '', grade: '', scores: ['', '', ''] });
 
 function drawMockForm() {
+  const label = 'block text-xs font-bold text-slate-500 space-y-1';
+  const scoreBox = 'class="input text-center font-bold" style="width:5.5rem" type="number" inputmode="decimal" step="any" required';
   $('mock-form').innerHTML = `
-    <input class="input" required placeholder="İmtahanın adı" value="${esc(md.title)}" oninput="md.title = this.value">
-    <input class="input" required type="date" value="${esc(md.date)}" oninput="md.date = this.value">
-    <select class="input" onchange="setMockType(this.value)">
-      <option value="buraxilis" ${md.type === 'buraxilis' ? 'selected' : ''}>Buraxılış imtahanı</option>
-      <option value="blok" ${md.type === 'blok' ? 'selected' : ''}>Blok imtahanı</option></select>
-    <b class="text-sm block">Fənlər və maksimum bal</b>
-    ${md.subjects.map((s, i) => `<div class="flex gap-2">
-      <select class="input" ${md.type === 'blok' ? '' : 'disabled'} onchange="md.subjects[${i}].name = this.value; drawMockForm()">
-        ${MOCK_SUBJECTS.map(v => `<option ${v === s.name ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      <input class="input" style="width:6rem" type="number" min="1" step="any" required value="${s.max}" onchange="md.subjects[${i}].max = Number(this.value); drawMockForm()"></div>`).join('')}
+    <div class="rounded-2xl bg-slate-50 p-3 space-y-3">
+      <label class="${label}">İmtahanın adı<input class="input text-slate-900" required placeholder="Məs: Yanvar sınağı" value="${esc(md.title)}" oninput="md.title = this.value"></label>
+      <label class="${label}">Tarix<input class="input text-slate-900" required type="date" value="${esc(md.date)}" oninput="md.date = this.value"></label>
+      <div class="grid grid-cols-2 gap-2">${[['buraxilis', 'Buraxılış'], ['blok', 'Blok']].map(([k, v]) =>
+        `<button type="button" class="btn ${md.type === k ? 'dark' : 'soft'}" onclick="if (md.type !== '${k}') setMockType('${k}')">${v}</button>`).join('')}</div>
+    </div>
+    <div class="rounded-2xl bg-slate-50 p-3 space-y-2">
+      <div class="flex justify-between text-xs font-bold text-slate-500"><span>Fənlər</span><span>Maks. bal</span></div>
+      ${md.subjects.map((s, i) => `<div class="flex items-center gap-2">
+        ${md.type === 'blok'
+          ? `<select class="input flex-1 min-w-0" onchange="md.subjects[${i}].name = this.value; drawMockForm()">${MOCK_SUBJECTS.map(v => `<option ${v === s.name ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+          : `<b class="flex-1 text-sm">${esc(s.name)}</b>`}
+        <input ${scoreBox} min="1" value="${s.max}" onchange="md.subjects[${i}].max = Number(this.value); drawMockForm()"></div>`).join('')}
+    </div>
+    <b class="block text-sm pt-1">Şagirdlər (${md.students.length})</b>
     ${md.students.map((st, n) => `<div class="rounded-2xl border border-slate-200 p-3 space-y-2" data-row="${n}">
-      <div class="flex justify-between"><b class="text-sm">Şagird ${n + 1}</b><button type="button" class="text-red-600 text-xs font-bold" onclick="md.students.splice(${n}, 1); drawMockForm()">Sil</button></div>
-      ${[['first', 'Adı'], ['last', 'Soyadı'], ['grade', 'Sinfi']].map(([k, label]) => `<input class="input" required placeholder="${label}" value="${esc(st[k])}" oninput="md.students[${n}].${k} = this.value">`).join('')}
+      <div class="flex justify-between items-center"><span class="px-3 py-1 rounded-full bg-blue-100 text-blue-800 text-xs font-bold">Şagird ${n + 1}</span>
+        <button type="button" class="text-red-600 text-xs font-bold p-2" onclick="md.students.splice(${n}, 1); drawMockForm()">🗑 Sil</button></div>
+      <div class="grid grid-cols-2 gap-2">${[['first', 'Adı'], ['last', 'Soyadı']].map(([k, v]) => `<input class="input min-w-0" required placeholder="${v}" value="${esc(st[k])}" oninput="md.students[${n}].${k} = this.value">`).join('')}</div>
+      <input class="input" required placeholder="Sinfi (məs: 11A)" value="${esc(st.grade)}" oninput="md.students[${n}].grade = this.value">
       ${md.subjects.map((s, i) => `<label class="flex items-center gap-2 text-sm"><span class="flex-1">${esc(s.name)}</span>
-        <input class="input" style="width:6rem" type="number" min="0" max="${s.max}" step="any" required value="${st.scores[i]}" oninput="setMockScore(${n}, ${i}, this.value)">
-        <span data-pct="${i}" style="width:3.5rem">${pct(Number(st.scores[i]) || 0, s.max)}%</span></label>`).join('')}
-      <div class="text-sm font-extrabold text-green-700" data-total>${mockTotalText(st)}</div></div>`).join('')}
+        <input ${scoreBox} min="0" max="${s.max}" placeholder="Bal" value="${st.scores[i]}" oninput="setMockScore(${n}, ${i}, this.value)">
+        <span data-pct="${i}" class="text-right text-xs font-bold text-slate-500" style="width:3rem">${pct(Number(st.scores[i]) || 0, s.max)}%</span></label>`).join('')}
+      <div class="rounded-xl bg-green-50 text-green-800 text-sm font-extrabold text-center p-2" data-total>${mockTotalText(st)}</div></div>`).join('')}
     <button type="button" class="btn soft w-full" onclick="md.students.push(newMockStudent()); drawMockForm()">+ Şagird əlavə et</button>
-    <button class="btn green w-full">Yadda saxla</button>`;
+    <button class="btn green w-full !py-3 shadow-lg" style="position:sticky;bottom:0">✓ Yadda saxla</button>`;
 }
 function mockTotalText(st) { const r = mockRow(st, md.subjects); return `Yekun: ${r.total} / ${r.max} bal · ${r.percent}%`; }
 function setMockType(type) {
@@ -6062,7 +6073,7 @@ async function saveMock(e) {
   } catch (err) { toast(friendly(err), 'error'); btn.disabled = false; }
 }
 async function removeMock(id) {
-  if (!confirm('Bu imtahan və bütün nəticələri silinsin?')) return;
+  if (!await askConfirm('Bu imtahan və bütün nəticələri silinəcək.', { title: 'Silinsin?', okText: 'Sil', danger: true })) return;
   try { await db.collection('mock_exams').doc(id).delete(); }
   catch (e) { toast(friendly(e), 'error'); }
 }
