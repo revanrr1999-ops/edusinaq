@@ -1307,7 +1307,8 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
   d.dataset.image = q.imagePath || '';
   d.querySelector('.q-text').value = q.text || '';
   d.querySelectorAll('.q-opt').forEach((el, i) => el.value = (q.options || [])[i] || '');
-  d.querySelector('.q-correct').value = String(Number(q.correct) || 0);
+  if (Number(q.correct) === -1 && q.type !== 'open') d.querySelector('.q-correct').insertAdjacentHTML('afterbegin', '<option value="">Seçin</option>');
+  d.querySelector('.q-correct').value = Number(q.correct) === -1 && q.type !== 'open' ? '' : String(Number(q.correct) || 0);
   d.querySelector('.q-points').value = String(qPoints(q));
   d.querySelector('.q-type').value = q.type !== 'open' ? 'choice' : q.situ ? 'situation' : 'open';
   d.querySelector('.q-answer').value = q.answer || '';
@@ -2017,6 +2018,7 @@ function setQType(d) {
   d.querySelector('.q-open').style.display = open ? '' : 'none';
   d.querySelectorAll('.q-opt').forEach(el => el.required = !open);
   d.querySelector('.q-answer').required = open;
+  d.querySelector('.q-correct').required = !open;
 }
 function typeOpenAnswer(el) {
   if (el.value.trim()) examAnswers[examPos] = el.value; else delete examAnswers[examPos];
@@ -2114,7 +2116,9 @@ function showStats(id) {
 }
 function openBulk() {
   sheet('Toplu sual əlavə et', `
-    <p class="text-xs text-slate-600">Hər sualda 5 variant olsun, düzgün cavabın qarşısına * qoyun, suallar arasında boş sətir buraxın.</p>
+    <p class="text-xs text-slate-600">Hər sualda 5 variant olsun, suallar arasında boş sətir buraxın. Düzgün cavabın qarşısına * qoya və ya cavabı sonra seçə bilərsiniz.</p>
+    <label class="block text-sm font-bold">📷 Şəkildən oxu (bir neçə şəkil seçmək olar)<input type="file" accept="image/*" multiple class="input" onchange="readQuestionImages(this)"></label>
+    <p id="ocr-status" class="text-xs font-bold text-slate-600"></p>
     <textarea id="bulk-text" rows="10" class="input" placeholder="2+2 neçədir?&#10;A) 3&#10;*B) 4&#10;C) 5&#10;D) 6&#10;E) 7"></textarea>
     <p class="text-xs text-slate-600">Süni intellektlə hazırlamaq üçün: mövzunu yazın, tapşırığı kopyalayıb pulsuz çat proqramına yapışdırın, cavabı yoxlayıb yuxarıdakı xanaya qoyun.</p>
     <input id="ai-topic" class="input" placeholder="Mövzu və sinif (məs: kəsrlər, 6-cı sinif)">
@@ -2142,6 +2146,64 @@ E) 7
   try { await navigator.clipboard.writeText(text); toast('Tapşırıq kopyalandı', 'success'); }
   catch { $('bulk-text').value = text; toast('Mətni xanadan əl ilə kopyalayın.'); }
 }
+// Şəkildən sual oxuma (Tesseract.js, brauzerdə işləyir)
+function loadOCR() {
+  if (window.Tesseract) return Promise.resolve();
+  return new Promise((ok, fail) => {
+    const el = document.createElement('script');
+    el.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    el.onload = ok;
+    el.onerror = () => { el.remove(); fail(new Error('OCR yüklənmədi')); };
+    document.head.appendChild(el);
+  });
+}
+function ocrToBulk(raw) {
+  const cyr = { 'А': 'A', 'В': 'B', 'С': 'C', 'Е': 'E' };
+  const lines = raw.replace(/\r/g, '')
+    .replace(/(^|\s)([АВСЕ])(?=\s?[).])/g, (m, a, c) => a + cyr[c])
+    .replace(/[ \t]+(?=\*?[B-E]\))/g, '\n')
+    .split('\n').map(l => l.trim()).filter(Boolean);
+  const blocks = [];
+  let cur = [], hasE = false;
+  for (const l of lines) {
+    const opt = /^\*?\s*[A-E]\s*[).]/.test(l);
+    // E variantından sonra gələn sətir yeni sualdır (kiçik hərflə başlayırsa, E-nin davamıdır)
+    if (hasE && !opt) {
+      if (/^\p{Ll}/u.test(l)) { cur[cur.length - 1] += ' ' + l; continue; }
+      blocks.push(cur.join('\n')); cur = []; hasE = false;
+    }
+    cur.push(l);
+    if (/^\*?\s*E\s*[).]/.test(l)) hasE = true;
+  }
+  if (cur.length) blocks.push(cur.join('\n'));
+  return blocks.join('\n\n');
+}
+async function readQuestionImages(input) {
+  const files = [...input.files];
+  if (!files.length) return;
+  const status = $('ocr-status'), box = $('bulk-text');
+  let worker;
+  input.disabled = true;
+  try {
+    status.textContent = 'Hazırlanır… (ilk dəfə bir az uzun çəkə bilər)';
+    await loadOCR();
+    worker = await Tesseract.createWorker(['aze', 'eng']);
+    for (let i = 0; i < files.length; i++) {
+      status.textContent = `Şəkil oxunur: ${i + 1}/${files.length}`;
+      const { data } = await worker.recognize(files[i]);
+      const text = ocrToBulk(data.text);
+      if (text) box.value = [box.value.trim(), text].filter(Boolean).join('\n\n');
+    }
+    status.textContent = 'Hazırdır. Mətni şəkillə tutuşdurub yoxlayın, sonra "Əlavə et" basın.';
+  } catch (e) {
+    console.error(e);
+    status.textContent = 'Şəkli oxumaq mümkün olmadı. İnterneti yoxlayıb yenidən cəhd edin.';
+  } finally {
+    if (worker) await worker.terminate();
+    input.disabled = false;
+    input.value = '';
+  }
+}
 function addBulk() {
   const blocks = $('bulk-text').value.replace(/\r/g, '').split(/\n\s*\n/).map(b => b.trim()).filter(Boolean);
   const list = [];
@@ -2154,8 +2216,8 @@ function addBulk() {
     const opts = first > 0 ? lines.slice(first) : [];
     // * variantın əvvəlində və ya sonunda ola bilər
     const marked = opts.map(l => /^\*|^[A-E]\s*[).]\s*\*|\*$/i.test(l));
-    if (opts.length !== 5 || marked.filter(Boolean).length !== 1)
-      return toast(`${n + 1}-ci sualda 5 variant və bir * olmalıdır.`, 'error');
+    if (opts.length !== 5 || marked.filter(Boolean).length > 1)
+      return toast(`${n + 1}-ci sualda 5 variant və ən çox bir * olmalıdır.`, 'error');
     list.push({
       text: lines.slice(0, first).join('\n').replace(/^\d+\s*[.)](?!\d)\s*/, ''),
       options: opts.map(l => l.replace(/^\*?\s*[A-E]\s*[).]\s*/i, '').replace(/^\*\s*|\s*\*$/g, '')),
@@ -2170,7 +2232,7 @@ function addBulk() {
   list.forEach(q => makeQuestionField(q));
   updateBuilderTotalPoints();
   document.querySelector('.sheet').remove();
-  toast(list.length + ' sual əlavə edildi.', 'success');
+  toast(list.length + ' sual əlavə edildi.' + (list.some(q => q.correct < 0) ? ' Düzgün cavabları seçin.' : ''), 'success');
 }
 </script>
 <script>
