@@ -1179,6 +1179,24 @@ function renderPanel(keepFocus = false) {
           </div>
           <button type="button" onclick="openTwoPlayerMenu()" class="btn green w-full mt-4">Yarışa başla →</button>
         </article>
+
+        <article class="card flex flex-col justify-between">
+          <div>
+            <span class="px-2.5 py-1 rounded-full bg-purple-100 text-purple-800 text-[11px] font-bold">🎡 Şans</span>
+            <h3 class="font-extrabold text-lg mt-3">Sual Çarxı</h3>
+            <p class="text-sm text-slate-600 mt-1">Çarxı fırlat, düşən nömrənin sualını cavabla!</p>
+          </div>
+          <button type="button" onclick="openWheelMenu('spin')" class="btn green w-full mt-4">Çarxa başla →</button>
+        </article>
+
+        <article class="card flex flex-col justify-between">
+          <div>
+            <span class="px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-bold">🔢 Seçim</span>
+            <h3 class="font-extrabold text-lg mt-3">Nömrəli Suallar</h3>
+            <p class="text-sm text-slate-600 mt-1">Nömrəni özün seç, həmin sualı aç və cavabla!</p>
+          </div>
+          <button type="button" onclick="openWheelMenu('num')" class="btn green w-full mt-4">Nömrə seç →</button>
+        </article>
       </div>
     `;
   }
@@ -6363,6 +6381,120 @@ renderPanel = function(keepFocus = false) {
 };
 </script>
 
+<script>
+// ---------- Sual Çarxı ----------
+let wheel = null;
+
+const wheelTitle = mode => mode === 'spin' ? '🎡 Sual Çarxı' : '🔢 Nömrəli Suallar';
+
+function openWheelMenu(mode) {
+  const subjects = [...new Set(duelPool().map(q => q.subject).filter(Boolean))];
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet(wheelTitle(mode), `
+    <label class="block text-sm font-bold">Fənn seç
+      <select id="wh-subject" class="input mt-1"><option value="">Bütün fənlər (qarışıq)</option>${subjects.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('')}</select>
+    </label>
+    <label class="block text-sm font-bold">Sual sayı
+      <select id="wh-count" class="input mt-1"><option>8</option><option selected>12</option><option>16</option><option>24</option></select>
+    </label>
+    <button type="button" class="btn green w-full !py-3" onclick="startWheel($('wh-subject').value, Number($('wh-count').value), '${mode}')">Başla →</button>
+  `);
+}
+
+function startWheel(subject, count, mode) {
+  const list = duelPool(subject).slice(0, count);
+  if (list.length < 2) return toast('Oyun üçün ən azı 2 variantlı sual lazımdır.', 'error');
+  wheel = { mode, list, done: {}, angle: 0, spinning: false };
+  showWheel();
+}
+
+function showWheel() {
+  const spin = wheel.mode === 'spin';
+  const n = wheel.list.length, step = 360 / n;
+  const colors = ['#4f46e5', '#059669', '#d97706', '#db2777'];
+  const point = a => `${100 + 96 * Math.sin(a * Math.PI / 180)} ${100 - 96 * Math.cos(a * Math.PI / 180)}`;
+  const sectors = wheel.list.map((_, i) => {
+    // son dilim birinci ilə eyni rəngdə olmasın
+    const color = i in wheel.done ? '#94a3b8' : colors[(i === n - 1 && i % 4 === 0) ? 1 : i % 4];
+    return `<path d="M100 100 L${point(i * step)} A96 96 0 ${n === 2 ? 1 : 0} 1 ${point((i + 1) * step)} Z" fill="${color}" stroke="#fff"/>
+      <text x="100" y="20" text-anchor="middle" font-size="${n > 16 ? 8 : 12}" font-weight="800" fill="#fff" transform="rotate(${(i + .5) * step} 100 100)">${i + 1}</text>`;
+  }).join('');
+  const numbers = wheel.list.map((_, i) => {
+    const d = wheel.done[i];
+    return `<button type="button" class="btn ${d === undefined ? 'soft' : d ? 'green' : 'bg-red-100 text-red-700'}" style="aspect-ratio:1/1;width:100%;padding:0;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900;border-radius:14px" ${d === undefined ? '' : 'disabled'} onclick="flipWheelTile(this, ${i})">${i + 1}</button>`;
+  }).join('');
+  const answered = Object.keys(wheel.done).length, right = Object.values(wheel.done).filter(Boolean).length;
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet(wheelTitle(wheel.mode), `
+    <p class="text-center text-sm font-bold">Düz: ${right} • Cavablanıb: ${answered} / ${n}</p>
+    ${spin ? `<div style="max-width:260px;margin:0 auto;text-align:center">
+      <div style="font-size:22px;line-height:1">🔻</div>
+      <svg id="wh-disc" viewBox="0 0 200 200" style="width:100%;transform:rotate(${wheel.angle}deg)">${sectors}<circle cx="100" cy="100" r="16" fill="#fff"/></svg>
+    </div>` : ''}
+    ${answered === n
+      ? `<p class="text-center font-black text-lg">🎉 Oyun bitdi! ${right} / ${n} düz</p><button type="button" class="btn dark w-full" onclick="openWheelMenu('${wheel.mode}')">Yenidən oyna</button>`
+      : spin ? '<button type="button" id="wh-spin" class="btn green w-full !py-3" onclick="spinWheel()">Çarxı fırlat</button>' : '<p class="text-xs text-center text-slate-500">Nömrəni seç:</p>'}
+    ${spin ? '' : `<div class="grid grid-cols-4 gap-2">${numbers}</div>`}
+  `);
+}
+
+function spinWheel() {
+  if (wheel.spinning) return;
+  const left = wheel.list.map((_, i) => i).filter(i => !(i in wheel.done));
+  if (!left.length) return;
+  const game = wheel, pick = left[Math.floor(Math.random() * left.length)];
+  const step = 360 / game.list.length, disc = $('wh-disc');
+  game.spinning = true;
+  $('wh-spin').disabled = true;
+  game.angle += 1800 + ((360 - (pick + .5) * step - game.angle % 360) + 360) % 360;
+  disc.style.transition = 'transform 3.5s cubic-bezier(.15,.7,.1,1)';
+  disc.style.transform = `rotate(${game.angle}deg)`;
+  setTimeout(() => {
+    game.spinning = false;
+    // oyunçu pəncərəni bağlayıbsa, sual açılmır
+    if (wheel === game && disc.isConnected) openWheelQuestion(pick);
+  }, 3900);
+}
+
+// kvadrat fırlanır, sonra sual açılır
+function flipWheelTile(tile, i) {
+  if (wheel.spinning || i in wheel.done) return;
+  const game = wheel;
+  game.spinning = true;
+  tile.animate([{ transform: 'perspective(500px) rotateY(0deg)' }, { transform: 'perspective(500px) rotateY(360deg) scale(1.12)' }],
+    { duration: 650, easing: 'ease-in-out' });
+  setTimeout(() => {
+    game.spinning = false;
+    if (wheel === game && tile.isConnected) openWheelQuestion(i);
+  }, 650);
+}
+
+function openWheelQuestion(i) {
+  if (wheel.spinning || i in wheel.done) return;
+  const q = wheel.list[i];
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet(`Sual ${i + 1}`, `
+    <p class="font-bold">${esc(q.text)}</p>
+    <div id="wh-img">${questionImage(q)}</div>
+    <div class="space-y-2">${q.options.map((o, k) => String(o).trim() ? `<button type="button" class="btn soft w-full wh-opt" data-k="${k}" onclick="answerWheel(${i}, ${k})">${esc(o)}</button>` : '').join('')}</div>
+    <div id="wh-after"></div>
+  `);
+  loadImages($('wh-img'));
+}
+
+function answerWheel(i, k) {
+  if (i in wheel.done) return;
+  const correct = Number(wheel.list[i].correct), ok = k === correct;
+  wheel.done[i] = ok;
+  document.querySelectorAll('.wh-opt').forEach(b => {
+    b.disabled = true;
+    const n = Number(b.dataset.k);
+    if (n === correct) b.style.cssText = 'background:#059669;color:#fff';
+    else if (n === k) b.style.cssText = 'background:#dc2626;color:#fff';
+  });
+  $('wh-after').innerHTML = `<p class="text-center font-bold my-2">${ok ? '✅ Düzdür!' : '❌ Səhvdir'}</p><button type="button" class="btn dark w-full" onclick="showWheel()">${wheel.mode === 'spin' ? 'Çarxa qayıt' : 'Nömrələrə qayıt'} →</button>`;
+}
+</script>
 <script>
 window.addEventListener('error', (e) => {
   try { if (typeof toast === 'function') toast('Xəta baş verdi: ' + (e.message || 'naməlum'), 'error'); } catch (_) {}
