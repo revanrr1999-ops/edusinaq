@@ -5948,14 +5948,10 @@ function mockRow(st, subjects) {
 function mockTable(m) {
   if (!m.students.length) return '<p class="text-sm text-slate-500">Hələ nəticə yoxdur.</p>';
   const list = m.students.map(st => ({ st, ...mockRow(st, m.subjects) })).sort((a, b) => b.total - a.total);
-  const avg = m.subjects.map((s, i) => {
-    const a = round1(m.students.reduce((t, st) => t + (Number(st.scores[i]) || 0), 0) / m.students.length);
-    return `${esc(s.name)}: ${a} (${pct(a, s.max)}%)`;
-  }).join('<br>');
   return list.map((r, n) => `<div class="rounded-2xl bg-slate-50 p-3 text-sm">
       <div class="flex justify-between gap-2 font-extrabold"><span>${n + 1}. ${esc(r.st.first)} ${esc(r.st.last)} · ${esc(r.st.grade)}</span><span class="text-green-700 shrink-0">${r.total} bal · ${r.percent}%</span></div>
       ${m.subjects.map((s, i) => `<div class="flex justify-between text-slate-600"><span>${esc(s.name)}</span><span>${Number(r.st.scores[i]) || 0} / ${s.max} · ${pct(Number(r.st.scores[i]) || 0, s.max)}%</span></div>`).join('')}
-    </div>`).join('') + `<div class="rounded-2xl bg-blue-50 p-3 text-sm"><b>Fənlər üzrə orta bal</b><br>${avg}</div>`;
+    </div>`).join('');
 }
 
 let mockClass = '', mockDate = '';
