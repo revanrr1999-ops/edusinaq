@@ -874,7 +874,7 @@ function renderPanel(keepFocus = false) {
       (l.grade || '').toLowerCase().includes(searchQuery) ||
       (l.content || '').toLowerCase().includes(searchQuery))
     );
-    const listHtml = filtered.map(l => `
+    const listHtml = filtered.map(l => lessonLocked(l) ? lockedLesson(l) : `
       <article class="lesson-card bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition">
         <details class="lesson-details">
           <summary class="list-none cursor-pointer p-5 flex items-center gap-3">
@@ -883,6 +883,7 @@ function renderPanel(keepFocus = false) {
               <span class="inline-block px-2.5 py-1 rounded-full bg-quizBadgeBg text-quizBadgeText text-[11px] font-bold">${esc(l.grade)}</span>
               <span class="block font-extrabold text-base mt-1.5">${esc(l.title)}</span>
               <span class="block text-xs font-bold text-blue-700">${esc(l.subject || '')}</span>
+              ${openBadge(l)}
               <span class="block text-xs text-slate-500 mt-1">Məlumatı açmaq üçün toxunun</span>
             </span>
             <span class="lesson-chevron text-slate-400 text-xl transition-transform">⌄</span>
@@ -940,11 +941,12 @@ function renderPanel(keepFocus = false) {
           <h3 class="font-extrabold text-lg mt-2">${esc(x.title)}</h3>
           <p class="text-xs font-bold text-blue-700">${esc(x.subject || '')}</p>
           <p class="text-sm text-slate-600 mt-1">${esc(x.grade || 'Bütün şagirdlər')}</p>
+          ${openBadge(x)}
           ${x.deadline || x.attempts ? `<p class="text-xs font-semibold text-amber-600">${x.deadline ? 'Son tarix: ' + esc(x.deadline) : ''} ${x.attempts ? '• Cəhd limiti: ' + Number(x.attempts) : ''}</p>` : ''}
         </div>
         <div class="mt-4 pt-3 border-t border-slate-100">
           ${profile.role === 'student'
-            ? `<button onclick="beginExam('${x.id}')" class="btn green w-full sm:w-auto">${prev ? 'Yenidən işlə' : 'Sınağa başla →'}</button>`
+            ? startButton(x, 'w-full sm:w-auto', prev ? 'Yenidən işlə' : 'Sınağa başla →', `onclick="beginExam('${x.id}')"`)
             : `<div class="flex flex-wrap gap-2">
                 ${canManage(x) ? `<button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button>
                 <button onclick="showStats('${x.id}')" class="btn soft">📊 Statistika</button>
@@ -1164,6 +1166,7 @@ function lessonForm(subject) {
       <input id="lesson-title" required class="input" placeholder="Mövzu adı">
         <select id="lesson-grade" class="input">${gradeOptions()}</select>
       </div>
+      ${pubFields('lesson-publish')}
       <textarea id="lesson-content" required rows="4" class="input" placeholder="Dərs mətni"></textarea>
       <label class="block text-xs font-bold">Fayl (şəkil və ya PDF, istəyə bağlı)<input id="lesson-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
       <button class="btn green">+ Dərsi paylaş</button>
@@ -1186,6 +1189,7 @@ function editLesson(id) {
         : subjectInput('lesson-edit-subject', l.subject || '')}
       <input id="lesson-edit-title" required class="input" value="${esc(l.title)}" placeholder="Mövzu adı">
       <select id="lesson-edit-grade" class="input">${gradeOptions(l.grade)}</select>
+      ${pubFields('lesson-edit-publish')}
       <textarea id="lesson-edit-content" required rows="6" class="input">${esc(l.content)}</textarea>
       <label class="block text-xs font-bold">${l.filePath ? 'Faylı dəyiş' : 'Fayl əlavə et'}<input id="lesson-edit-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" class="input"></label>
       <div class="flex flex-wrap gap-2">
@@ -1194,6 +1198,7 @@ function editLesson(id) {
       </div>
     </form>
   </div>`;
+  setPub('lesson-edit-publish', opensAt(l));
   mountEditor('lesson-edit-content', l);
   mountQuizForm('lesson-edit-content', l.quiz);
 }
@@ -1210,9 +1215,11 @@ async function saveLessonEdit(e, id) {
     content: $('lesson-edit-content').value.trim(),
     html: richHtml('lesson-edit-content'),
     quiz: readQuiz('lesson-edit-content'),
+    publishAt: readPub('lesson-edit-publish'),
     ...(isAdmin ? {} : { approved: false, rejected: false }),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if (Number.isNaN(data.publishAt)) return toast('Tarixi düzgün yazın: gün, ay, il, saat və dəqiqə.', 'error');
   if (!data.content) return toast('Dərs mətnini yazın.', 'error');
   let uploaded = null;
   if (btn) btn.disabled = true;
@@ -1249,6 +1256,7 @@ function examForm(presetSubject = '') {
         <label class="text-xs font-bold">Cəhd limiti (0 = limitsiz)<input id="exam-new-attempts" type="number" min="0" value="0" class="input"></label>
         <label class="text-xs font-bold">Son tarix (istəyə bağlı)<input id="exam-new-deadline" type="date" class="input"></label>
       </div>
+      ${pubFields('exam-new-publish')}
       <div id="builder" class="space-y-4"></div>
       <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
       <div class="flex flex-wrap gap-2 pt-1">
@@ -1342,6 +1350,7 @@ function editExam(id) {
         <label class="text-xs font-bold">Cəhd limiti (0 = limitsiz)<input id="exam-edit-attempts" type="number" min="0" value="0" class="input"></label>
         <label class="text-xs font-bold">Son tarix (istəyə bağlı)<input id="exam-edit-deadline" type="date" class="input"></label>
       </div>
+      ${pubFields('exam-edit-publish')}
       <div id="builder" class="space-y-4"></div>
       <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
       <div class="flex flex-wrap gap-2 pt-2">
@@ -1358,6 +1367,7 @@ function editExam(id) {
   $('exam-edit-duration').value = x.duration || 15;
   $('exam-edit-attempts').value = x.attempts || 0;
   $('exam-edit-deadline').value = x.deadline || '';
+  setPub('exam-edit-publish', opensAt(x));
   (x.questions || []).forEach(q => makeQuestionField(q));
   if (!(x.questions || []).length) makeQuestionField();
 }
@@ -1396,10 +1406,13 @@ async function saveExamEdit(e, id) {
     duration: Number($('exam-edit-duration').value),
     attempts: Number($('exam-edit-attempts').value) || 0,
     deadline: $('exam-edit-deadline').value,
+    publishAt: readPub('exam-edit-publish'),
     questions: qs,
     ...(isAdmin ? {} : { approved: false, rejected: false }),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if (Number.isNaN(data.publishAt)) return toast('Tarixi düzgün yazın: gün, ay, il, saat və dəqiqə.', 'error');
+  if (data.deadline && data.publishAt > new Date(data.deadline + 'T23:59:59').getTime()) return toast('Paylaşılma vaxtı son tarixdən sonra ola bilməz.', 'error');
   const uploaded = [];
   if (btn) btn.disabled = true;
   try {
@@ -1427,18 +1440,20 @@ async function addLesson(e) {
     content: $('lesson-content').value.trim(),
     html: richHtml('lesson-content'),
     quiz: readQuiz('lesson-content'),
+    publishAt: readPub('lesson-publish'),
     teacherId: me.uid,
     teacherName: profile.name,
     approved: isAdmin,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if (Number.isNaN(data.publishAt)) return toast('Tarixi düzgün yazın: gün, ay, il, saat və dəqiqə.', 'error');
   if (!data.content) return toast('Dərs mətnini yazın.', 'error');
   let uploaded = null;
   if (btn) btn.disabled = true;
   try {
     if (file) data.filePath = uploaded = await uploadFile('lessons', file);
     await db.collection('lessons').add(data);
-    if (isAdmin) addNotice('lesson', 'Yeni dərs paylaşıldı', `${data.title} (${data.grade})`).catch(e => toast(friendly(e), 'error'));
+    if (isAdmin) addNotice('lesson', isScheduled(data) ? 'Dərs planlaşdırıldı' : 'Yeni dərs paylaşıldı', `${data.title} (${data.grade})${isScheduled(data) ? ' — açılacaq: ' + openDate(data.publishAt) : ''}`).catch(e => toast(friendly(e), 'error'));
     form.reset();
     isAdmin ? toast('Dərs paylaşıldı', 'success') : reviewSent();
   } catch (err) {
@@ -1461,18 +1476,21 @@ async function addExam(e) {
     duration: Number($('exam-new-duration').value),
     attempts: Number($('exam-new-attempts').value) || 0,
     deadline: $('exam-new-deadline').value,
+    publishAt: readPub('exam-new-publish'),
     questions: qs,
     approved: isAdmin,
     teacherId: me.uid,
     teacherName: profile.name,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   };
+  if (Number.isNaN(data.publishAt)) return toast('Tarixi düzgün yazın: gün, ay, il, saat və dəqiqə.', 'error');
+  if (data.deadline && data.publishAt > new Date(data.deadline + 'T23:59:59').getTime()) return toast('Paylaşılma vaxtı son tarixdən sonra ola bilməz.', 'error');
   const uploaded = [];
   if (btn) btn.disabled = true;
   try {
     await uploadQuestionImages(qs, uploaded);
     await db.collection('exams').add(data);
-    if (isAdmin) addNotice('exam', 'Yeni sınaq paylaşıldı', `${data.title} — ${data.duration} dəqiqə, ${qs.length} sual`).catch(e => toast(friendly(e), 'error'));
+    if (isAdmin) addNotice('exam', isScheduled(data) ? 'Sınaq planlaşdırıldı' : 'Yeni sınaq paylaşıldı', `${data.title} — ${data.duration} dəqiqə, ${qs.length} sual${isScheduled(data) ? ', açılacaq: ' + openDate(data.publishAt) : ''}`).catch(e => toast(friendly(e), 'error'));
     form.reset();
     const builder = form.querySelector('#builder');
     if (builder) builder.innerHTML = '';
@@ -1497,6 +1515,66 @@ async function deleteDoc(col, id) {
   } catch (e) { toast(friendly(e), 'error'); }
 }
 
+const opensAt = x => Number(x?.publishAt) || 0;
+const isScheduled = x => opensAt(x) > Date.now();
+const lessonLocked = l => profile?.role === 'student' && isScheduled(l);
+const lockedToast = l => toast(`Bu mövzu ${openDate(opensAt(l))} tarixində açılacaq.`, 'error');
+function lockedLesson(l) {
+  return `<article class="bg-white border border-slate-200 rounded-2xl shadow-sm p-4">
+    <h3 class="font-extrabold text-base">${esc(l.title)}</h3>
+    <p class="text-xs text-slate-500">${esc(l.grade || 'Ümumi')}</p>${openBadge(l)}
+    <div class="mt-3">${startButton(l, 'text-xs', 'Mövzunu aç', `data-id="${esc(l.id)}" onclick="openKonspektModal(this.dataset.id)"`)}</div>
+  </article>`;
+}
+const openDate = t => { const d = new Date(t), p = n => String(n).padStart(2, '0'); return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+const PUB_PARTS = [['d', 'Gün', 1, 31], ['m', 'Ay', 1, 12], ['y', 'İl', 2026, 2100], ['h', 'Saat', 0, 23], ['n', 'Dəqiqə', 0, 59]];
+function pubFields(id) {
+  return `<fieldset class="text-xs font-bold"><legend>Paylaşılma vaxtı (boş qalsa, dərhal açılır)</legend>
+    <div class="grid grid-cols-3 gap-2 mt-1">${PUB_PARTS.map(([k, name, min, max]) =>
+      `<label>${name}<input id="${id}-${k}" type="number" inputmode="numeric" min="${min}" max="${max}" class="input"></label>`).join('')}</div></fieldset>`;
+}
+// 0 = vaxt yazılmayıb, NaN = səhv tarix
+function readPub(id) {
+  const raw = PUB_PARTS.map(([k]) => $(`${id}-${k}`).value.trim());
+  if (raw.every(v => v === '')) return 0;
+  const [d, m, y] = raw.slice(0, 3).map(Number), h = Number(raw[3]), n = Number(raw[4]);
+  const t = new Date(y, m - 1, d, h, n);
+  const ok = y >= 2026 && t.getDate() === d && t.getMonth() === m - 1 && h >= 0 && h < 24 && n >= 0 && n < 60;
+  return ok ? t.getTime() : NaN;
+}
+function setPub(id, t) {
+  if (!t) return;
+  const x = new Date(t), v = [x.getDate(), x.getMonth() + 1, x.getFullYear(), x.getHours(), x.getMinutes()];
+  PUB_PARTS.forEach(([k], i) => { $(`${id}-${k}`).value = v[i]; });
+}
+function timeLeft(t) {
+  const s = Math.max(0, Math.ceil((t - Date.now()) / 1000)), d = Math.floor(s / 86400);
+  const hms = [Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, '0')).join(':');
+  return (d ? d + ' gün ' : '') + hms;
+}
+// Şagird üçün: vaxtı çatmayıbsa, düymə kilidlidir və geri sayır
+function startButton(x, cls, label, attrs) {
+  if (!isScheduled(x)) return `<button type="button" ${attrs} class="btn green ${cls}">${label}</button>`;
+  return `<button type="button" ${attrs} class="btn soft tabular-nums opacity-70 ${cls}" disabled data-open="${opensAt(x)}" data-label="${label}">⏳ ${timeLeft(opensAt(x))}</button>`;
+}
+function openBadge(x) {
+  if (!isScheduled(x)) return '';
+  return `<p class="text-xs font-bold text-indigo-700 mt-1 tabular-nums">Paylaşılacaq: ${openDate(opensAt(x))} · <span data-open="${opensAt(x)}">⏳ ${timeLeft(opensAt(x))}</span></p>`;
+}
+setInterval(() => {
+  document.querySelectorAll('[data-open]').forEach(el => {
+    const t = Number(el.dataset.open);
+    if (t > Date.now()) { el.textContent = '⏳ ' + timeLeft(t); return; }
+    el.removeAttribute('data-open');
+    if (el.tagName === 'BUTTON') {
+      el.disabled = false;
+      el.textContent = el.dataset.label;
+      el.classList.remove('soft', 'opacity-70');
+      el.classList.add('green');
+    } else el.textContent = '✅ Açıldı';
+  });
+}, 1000);
+
 function updateTimerUI() {
   const m = Math.floor(examSeconds / 60);
   const s = examSeconds % 60;
@@ -1515,6 +1593,7 @@ function beginExam(id) {
     toast('Bu sınaqda sual tapılmadı.', 'error');
     return;
   }
+  if (profile.role === 'student' && isScheduled(examDoc)) return toast(`Bu sınaq ${openDate(opensAt(examDoc))} tarixində açılacaq.`, 'error');
   if (examDoc.deadline && new Date(examDoc.deadline + 'T23:59:59') < new Date()) return toast('Bu sınağın vaxtı bitib.', 'error');
   if (examDoc.attempts && attemptsUsed(id) >= examDoc.attempts) return toast('Cəhd limiti dolub.', 'error');
   questions = shuffled(examDoc.questions.map((q, i) => {
@@ -4172,6 +4251,8 @@ function openKonspektModal(lessonId, fallbackExamId = '') {
     return toast('Bu mövzu üçün ayrıca konspekt tapılmadı. "Mövzular" bölməsindən əlavə edə bilərsiniz.', 'info');
   }
 
+  if (lessonLocked(l)) return lockedToast(l);
+
   $('konspekt-modal')?.remove();
   document.body.insertAdjacentHTML('beforeend', `
     <div id="konspekt-modal" class="fixed inset-0 z-[115] bg-slate-900/60 flex items-center justify-center p-4 fade-in" onclick="if(event.target===this)this.remove()">
@@ -4313,6 +4394,7 @@ function enhanceLessonsSection() {
   });
 
   listEl.innerHTML = filtered.map((l, idx) => {
+    if (lessonLocked(l)) return lockedLesson(l);
     const relatedExams = findMatchingExamsForLesson(l);
     const firstExam = relatedExams[0];
     return `
@@ -4587,6 +4669,7 @@ function renderSubjectExamsPage() {
               ? `<span class="px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-bold shrink-0">${prev.percent}%</span>`
               : ''}
           </div>
+          ${openBadge(x)}
           <div class="text-xs text-slate-500 mt-2.5">
             ⏱ ${x.duration} dəq • ❓ ${qTotal} sual • ⭐ ${maxPts} bal
             ${st.hasMistakes ? `<span class="ml-1 text-red-600 font-bold">(${st.wrongCount} səhv/boş)</span>` : ''}
@@ -4597,7 +4680,7 @@ function renderSubjectExamsPage() {
             📖 Konspekti aç ›
           </button>
           ${profile.role === 'student'
-            ? `<button type="button" onclick="beginExam('${esc(x.id)}')" class="btn green !py-2 !px-4 text-xs">${prev ? 'Yenidən işlə' : 'Sınağa başla →'}</button>`
+            ? startButton(x, '!py-2 !px-4 text-xs', prev ? 'Yenidən işlə' : 'Sınağa başla →', `onclick="beginExam('${esc(x.id)}')"`)
             : `<div class="flex flex-wrap gap-1.5">
                 ${canManage(x)
                   ? `<button type="button" onclick="editExam('${esc(x.id)}')" class="btn green !py-1.5 !px-3 text-xs">Redaktə</button>
@@ -4776,13 +4859,14 @@ function lessonSubjectList() {
 function lessonCards(openIds) {
   const list = visibleLessons(subjectFilter).filter(l => !searchQuery ||
     [l.title, l.grade, l.content].some(v => String(v || '').toLowerCase().includes(searchQuery)));
-  return list.map(l => `
+  return list.map(l => lessonLocked(l) ? lockedLesson(l) : `
     <article class="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
       <details class="lesson-details" data-id="${esc(l.id)}" ${openIds.has(l.id) ? 'open' : ''}>
         <summary class="list-none cursor-pointer p-4 flex items-center gap-3">
           <span class="min-w-0 flex-1">
             <span class="inline-block px-2.5 py-1 rounded-full bg-quizBadgeBg text-quizBadgeText text-[11px] font-bold">${esc(l.grade || 'Ümumi')}</span>
             <span class="block font-extrabold text-base mt-1.5">${esc(l.title)}</span>
+            ${openBadge(l)}
             <span class="block text-xs text-slate-500 mt-1">İzahı oxumaq üçün toxunun</span>
           </span>
           <span class="lesson-chevron text-slate-400 text-xl transition-transform">⌄</span>
@@ -5424,6 +5508,7 @@ function quizButton(l) {
 function startQuiz(id) {
   const l = lessons.find(x => x.id === id);
   if (!l?.quiz?.length) return;
+  if (lessonLocked(l)) return lockedToast(l);
   sheet('📝 ' + esc(l.title), l.quiz.map((q, n) => `<fieldset class="space-y-1"><b class="text-sm block">${n + 1}. ${esc(q.text)}</b>
     ${shuffled(q.options.map((_, k) => k)).map(k => `<label class="flex gap-2 rounded-xl border border-slate-200 p-3 text-sm"><input type="radio" name="quiz-${n}" value="${k}">${esc(q.options[k])}</label>`).join('')}
     <div class="quiz-mark text-sm font-bold"></div></fieldset>`).join('') + '<button type="button" id="quiz-check" class="btn green w-full">Yoxla</button><div id="quiz-result" class="text-center font-extrabold"></div>');
@@ -5533,8 +5618,8 @@ function homeworkCard() {
           ${!student ? `<button type="button" class="btn soft text-xs" ${attr} onclick="showHomeworkStatus(this.dataset.col, this.dataset.id)">Kim etməyib?</button>
               <button type="button" class="btn danger text-xs" ${attr} onclick="removeHomework(this.dataset.col, this.dataset.id)">Ləğv et</button>`
             : done ? '<span class="text-sm font-bold text-green-700">✅ Yerinə yetirilib</span>'
-            : x.col === 'exams' ? `<button type="button" class="btn green text-xs" ${attr} onclick="beginExam(this.dataset.id)">Sınağa başla</button>`
-            : `<button type="button" class="btn green text-xs" ${attr} onclick="openHomeworkLesson(this.dataset.id)">Mövzunu aç</button>`}
+            : x.col === 'exams' ? startButton(x, 'text-xs', 'Sınağa başla', `${attr} onclick="beginExam(this.dataset.id)"`)
+            : startButton(x, 'text-xs', 'Mövzunu aç', `${attr} onclick="openHomeworkLesson(this.dataset.id)"`)}
         </div></div>`;
     }).join('') || '<p class="text-sm text-slate-500">Aktiv tapşırıq yoxdur.</p>'}
   </div>`;
@@ -5586,6 +5671,7 @@ async function showHomeworkStatus(col, id) {
 function openHomeworkLesson(id) {
   const l = lessons.find(x => x.id === id);
   if (!l) return;
+  if (lessonLocked(l)) return lockedToast(l);
   sheet('📘 ' + esc(l.title), `${lessonBody(l)}
     ${l.filePath ? `<button type="button" data-path="${esc(l.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft">📎 Əlavə faylı aç</button>` : ''}
     ${l.quiz?.length ? quizButton(l) : `<button type="button" class="btn green w-full" data-id="${esc(l.id)}" onclick="markLessonRead(this)">Oxudum ✓</button>`}`);
@@ -5604,7 +5690,7 @@ let flash = null;
 const flashBack = q => String(q.type === 'open' ? q.answer : (q.options || [])[q.correct] || '').split('|')[0].trim();
 function flashPool() {
   return [...gameQuestions.map(q => ({ q, subject: q.subject || 'Ümumi' })),
-    ...exams.filter(forMe).flatMap(x => (x.questions || []).map(q => ({ q, subject: x.subject || 'Ümumi' })))]
+    ...exams.filter(x => forMe(x) && !isScheduled(x)).flatMap(x => (x.questions || []).map(q => ({ q, subject: x.subject || 'Ümumi' })))]
     .filter(c => c.q.text && flashBack(c.q));
 }
 
@@ -5805,7 +5891,7 @@ async function decideReview(btn, ok) {
   try {
     await db.collection(col).doc(id).update(ok ? { approved: true, rejected: false } : { rejected: true });
     Object.assign(item, ok ? { approved: true } : { rejected: true });
-    if (ok) addNotice(col === 'exams' ? 'exam' : 'lesson', col === 'exams' ? 'Yeni sınaq paylaşıldı' : 'Yeni dərs paylaşıldı', `${item.title} (${item.grade || 'Ümumi'})`).catch(() => {});
+    if (ok) addNotice(col === 'exams' ? 'exam' : 'lesson', col === 'exams' ? 'Yeni sınaq paylaşıldı' : 'Yeni dərs paylaşıldı', `${item.title} (${item.grade || 'Ümumi'})${isScheduled(item) ? ' — açılacaq: ' + openDate(opensAt(item)) : ''}`).catch(() => {});
     toast(ok ? 'Təsdiq edildi.' : 'Rədd edildi.', 'success');
     renderPanel();
     openReview();
