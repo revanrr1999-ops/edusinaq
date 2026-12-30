@@ -783,14 +783,15 @@ function renderTabs() {
     ['lessons', '📚', 'Mövzular'],
     ['games', '🎮', 'Oyunlar'],
     ['results', '🏆', 'Nəticələr'],
-    ['dim', '🧮', 'Bal']
+    ['dim', '🧮', 'Bal'],
+    ['mock', '📋', 'İmtahan']
   ];
   if (isTeacher) {
     arr.push(['gradebook', '📊', 'Qiymət']);
   }
   const tabsEl = $('dashboard-tabs');
   if (tabsEl) {
-    tabsEl.style.gridTemplateColumns = isTeacher ? 'repeat(8, minmax(0, 1fr))' : 'repeat(7, minmax(0, 1fr))';
+    tabsEl.style.gridTemplateColumns = isTeacher ? 'repeat(9, minmax(0, 1fr))' : 'repeat(8, minmax(0, 1fr))';
   }
   tabsEl.innerHTML = arr.map(([k, ic, v]) =>
     `<button onclick="setTab('${k}')" class="nav-item ${tab === k ? 'active' : ''}">
@@ -5912,6 +5913,164 @@ renderPanel = function(keepFocus = false) {
   _renderPanelBeforeRating(keepFocus);
   $('rating-card')?.remove();
   if (profile && tab === 'exams') $('dashboard-panel').insertAdjacentHTML('afterbegin', ratingCard());
+};
+</script>
+
+<script>
+// ---------- İmtahan nəticələri (admin əlavə edir, hamı baxır) ----------
+let mocks = [], mockListener = null, md = null, mockOpen = '';
+const MOCK_SUBJECTS = ['Azərbaycan dili', 'Riyaziyyat', 'İngilis dili', 'Tarix', 'Azərbaycan tarixi', 'Ümumi tarix', 'Fizika', 'Kimya', 'Biologiya', 'Coğrafiya', 'İnformatika', 'Ədəbiyyat'];
+const BURAXILIS = ['Azərbaycan dili', 'Riyaziyyat', 'İngilis dili'];
+
+const _startListenersBeforeMock = startListeners;
+startListeners = function() {
+  _startListenersBeforeMock();
+  mockListener = db.collection('mock_exams').onSnapshot(s => {
+    mocks = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    if (tab === 'mock') renderPanel(true);
+  }, e => toast(friendly(e), 'error'));
+};
+const _stopListenersBeforeMock = stopListeners;
+stopListeners = function() {
+  _stopListenersBeforeMock();
+  if (mockListener) mockListener();
+  mockListener = null; mocks = []; md = null; mockOpen = mockClass = mockDate = '';
+};
+
+const round1 = n => Math.round(n * 10) / 10;
+const pct = (score, max) => max > 0 ? round1(score / max * 100) : 0;
+function mockRow(st, subjects) {
+  const total = round1(subjects.reduce((t, s, i) => t + (Number(st.scores[i]) || 0), 0));
+  const max = subjects.reduce((t, s) => t + Number(s.max), 0);
+  return { total, max, percent: pct(total, max) };
+}
+
+function mockTable(m) {
+  if (!m.students.length) return '<p class="text-sm text-slate-500">Hələ nəticə yoxdur.</p>';
+  const list = m.students.map(st => ({ st, ...mockRow(st, m.subjects) })).sort((a, b) => b.total - a.total);
+  const avg = m.subjects.map((s, i) => {
+    const a = round1(m.students.reduce((t, st) => t + (Number(st.scores[i]) || 0), 0) / m.students.length);
+    return `${esc(s.name)}: ${a} (${pct(a, s.max)}%)`;
+  }).join('<br>');
+  return list.map((r, n) => `<div class="rounded-2xl bg-slate-50 p-3 text-sm">
+      <div class="flex justify-between gap-2 font-extrabold"><span>${n + 1}. ${esc(r.st.first)} ${esc(r.st.last)} · ${esc(r.st.grade)}</span><span class="text-green-700 shrink-0">${r.total} bal · ${r.percent}%</span></div>
+      ${m.subjects.map((s, i) => `<div class="flex justify-between text-slate-600"><span>${esc(s.name)}</span><span>${Number(r.st.scores[i]) || 0} / ${s.max} · ${pct(Number(r.st.scores[i]) || 0, s.max)}%</span></div>`).join('')}
+    </div>`).join('') + `<div class="rounded-2xl bg-blue-50 p-3 text-sm"><b>Fənlər üzrə orta bal</b><br>${avg}</div>`;
+}
+
+let mockClass = '', mockDate = '';
+const normClass = v => String(v || '').replace(/[^\p{L}\p{N}]/gu, '').toLocaleUpperCase('az');
+
+function searchMock(e) {
+  e.preventDefault();
+  mockClass = e.target.elements.cls.value.trim();
+  mockDate = e.target.elements.date.value;
+  mockOpen = '';
+  renderPanel(true);
+}
+
+// Admin hamısını görür; qalanlar yalnız axtardıqları sinfi.
+function mockVisible() {
+  if (isAdmin) return mocks;
+  const cls = normClass(mockClass);
+  if (!cls) return [];
+  return mocks.filter(m => !mockDate || m.date === mockDate)
+    .map(m => ({ ...m, students: m.students.filter(s => normClass(s.grade) === cls) }))
+    .filter(m => m.students.length);
+}
+
+function mockPanel() {
+  const top = isAdmin ? '<button type="button" class="btn green mb-4" onclick="editMock()">+ Yeni imtahan</button>'
+    : `<form class="card mb-3 space-y-2" onsubmit="searchMock(event)">
+        <input name="cls" required class="input" placeholder="Sinfiniz (məs: 11A)" value="${esc(mockClass)}">
+        <label class="block text-xs text-slate-500">İmtahan tarixi (istəyə görə)<input name="date" type="date" class="input" value="${esc(mockDate)}"></label>
+        <button class="btn green w-full">🔍 Axtar</button></form>`;
+  const none = isAdmin ? 'Hələ imtahan nəticəsi yoxdur.' : mockClass ? 'Bu axtarışa uyğun nəticə tapılmadı.' : 'Nəticəni görmək üçün sinfinizi yazın.';
+  return top + (mockVisible().map(m => `<div class="card mb-3 space-y-2">
+      <button type="button" class="w-full text-left" data-id="${esc(m.id)}" onclick="mockOpen = mockOpen === this.dataset.id ? '' : this.dataset.id; renderPanel(true)">
+        <b class="block">📁 ${esc(m.title)}</b>
+        <span class="text-xs text-slate-500">${m.type === 'blok' ? 'Blok' : 'Buraxılış'} · ${esc(m.date)} · ${m.students.length} şagird</span></button>
+      ${mockOpen === m.id ? mockTable(m) : ''}
+      ${isAdmin ? `<div class="flex gap-2"><button type="button" class="btn soft" data-id="${esc(m.id)}" onclick="editMock(this.dataset.id)">Redaktə et</button>
+        <button type="button" class="btn danger" data-id="${esc(m.id)}" onclick="removeMock(this.dataset.id)">Sil</button></div>` : ''}
+    </div>`).join('') || empty(none));
+}
+
+function editMock(id) {
+  const m = mocks.find(x => x.id === id);
+  md = m ? JSON.parse(JSON.stringify({ id, title: m.title, date: m.date, type: m.type, subjects: m.subjects, students: m.students }))
+         : { id: '', title: '', date: '', type: 'buraxilis', subjects: BURAXILIS.map(name => ({ name, max: 100 })), students: [] };
+  if (!md.students.length) md.students.push(newMockStudent());
+  sheet(m ? 'İmtahanı redaktə et' : 'Yeni imtahan', '<form id="mock-form" class="space-y-2" onsubmit="saveMock(event)"></form>');
+  const form = $('mock-form');
+  form.closest('.sheet').querySelector('button').onclick = () => { if (confirm('Yadda saxlanmamış dəyişikliklər itəcək. Bağlansın?')) form.closest('.sheet').remove(); };
+  drawMockForm();
+}
+const newMockStudent = () => ({ first: '', last: '', grade: '', scores: ['', '', ''] });
+
+function drawMockForm() {
+  $('mock-form').innerHTML = `
+    <input class="input" required placeholder="İmtahanın adı" value="${esc(md.title)}" oninput="md.title = this.value">
+    <input class="input" required type="date" value="${esc(md.date)}" oninput="md.date = this.value">
+    <select class="input" onchange="setMockType(this.value)">
+      <option value="buraxilis" ${md.type === 'buraxilis' ? 'selected' : ''}>Buraxılış imtahanı</option>
+      <option value="blok" ${md.type === 'blok' ? 'selected' : ''}>Blok imtahanı</option></select>
+    <b class="text-sm block">Fənlər və maksimum bal</b>
+    ${md.subjects.map((s, i) => `<div class="flex gap-2">
+      <select class="input" ${md.type === 'blok' ? '' : 'disabled'} onchange="md.subjects[${i}].name = this.value; drawMockForm()">
+        ${MOCK_SUBJECTS.map(v => `<option ${v === s.name ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <input class="input" style="width:6rem" type="number" min="1" step="any" required value="${s.max}" onchange="md.subjects[${i}].max = Number(this.value); drawMockForm()"></div>`).join('')}
+    ${md.students.map((st, n) => `<div class="rounded-2xl border border-slate-200 p-3 space-y-2" data-row="${n}">
+      <div class="flex justify-between"><b class="text-sm">Şagird ${n + 1}</b><button type="button" class="text-red-600 text-xs font-bold" onclick="md.students.splice(${n}, 1); drawMockForm()">Sil</button></div>
+      ${[['first', 'Adı'], ['last', 'Soyadı'], ['grade', 'Sinfi']].map(([k, label]) => `<input class="input" required placeholder="${label}" value="${esc(st[k])}" oninput="md.students[${n}].${k} = this.value">`).join('')}
+      ${md.subjects.map((s, i) => `<label class="flex items-center gap-2 text-sm"><span class="flex-1">${esc(s.name)}</span>
+        <input class="input" style="width:6rem" type="number" min="0" max="${s.max}" step="any" required value="${st.scores[i]}" oninput="setMockScore(${n}, ${i}, this.value)">
+        <span data-pct="${i}" style="width:3.5rem">${pct(Number(st.scores[i]) || 0, s.max)}%</span></label>`).join('')}
+      <div class="text-sm font-extrabold text-green-700" data-total>${mockTotalText(st)}</div></div>`).join('')}
+    <button type="button" class="btn soft w-full" onclick="md.students.push(newMockStudent()); drawMockForm()">+ Şagird əlavə et</button>
+    <button class="btn green w-full">Yadda saxla</button>`;
+}
+function mockTotalText(st) { const r = mockRow(st, md.subjects); return `Yekun: ${r.total} / ${r.max} bal · ${r.percent}%`; }
+function setMockType(type) {
+  md.type = type;
+  md.subjects = (type === 'blok' ? ['Riyaziyyat', 'Fizika', 'İnformatika'] : BURAXILIS).map(name => ({ name, max: 100 }));
+  drawMockForm();
+}
+function setMockScore(n, i, value) {
+  md.students[n].scores[i] = value;
+  const row = $('mock-form').querySelector(`[data-row="${n}"]`);
+  row.querySelector(`[data-pct="${i}"]`).textContent = pct(Number(value) || 0, md.subjects[i].max) + '%';
+  row.querySelector('[data-total]').textContent = mockTotalText(md.students[n]);
+}
+
+async function saveMock(e) {
+  e.preventDefault();
+  const form = e.target, btn = form.querySelector('button.green');
+  if (new Set(md.subjects.map(s => s.name)).size < 3) return toast('3 fərqli fənn seçin.', 'error');
+  btn.disabled = true;
+  const data = {
+    title: md.title.trim(), date: md.date, type: md.type, subjects: md.subjects,
+    students: md.students.map(s => ({ first: s.first.trim(), last: s.last.trim(), grade: s.grade.trim(), scores: s.scores.map(Number) }))
+  };
+  try {
+    const ref = md.id ? db.collection('mock_exams').doc(md.id) : db.collection('mock_exams').doc();
+    await ref.set(data);
+    mockOpen = ref.id;
+    form.closest('.sheet').remove();
+    toast('Nəticələr yadda saxlanıldı.', 'success');
+    renderPanel();
+  } catch (err) { toast(friendly(err), 'error'); btn.disabled = false; }
+}
+async function removeMock(id) {
+  if (!confirm('Bu imtahan və bütün nəticələri silinsin?')) return;
+  try { await db.collection('mock_exams').doc(id).delete(); }
+  catch (e) { toast(friendly(e), 'error'); }
+}
+
+const _renderPanelBeforeMock = renderPanel;
+renderPanel = function(keepFocus = false) {
+  if (tab !== 'mock') return _renderPanelBeforeMock(keepFocus);
+  if (profile) $('dashboard-panel').innerHTML = mockPanel();
 };
 </script>
 
