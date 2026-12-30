@@ -714,20 +714,37 @@ function stopListeners() {
   closeNotices();
 }
 
+// Admin hamısını, qalanlar təsdiqlənəni (müəllim həm də öz yazılarını) oxuyur.
+function listenContent(col, onList) {
+  const ref = db.collection(col), fail = e => toast(friendly(e), 'error');
+  const read = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+  if (isAdmin) return ref.orderBy('createdAt', 'desc').onSnapshot(s => {
+    // köhnə yazıları bir dəfə təsdiqlənmiş kimi işarələyir
+    s.docs.filter(d => d.data().approved === undefined)
+      .forEach(d => d.ref.update({ approved: true }).catch(fail));
+    onList(read(s));
+  }, fail);
+
+  const queries = [ref.where('approved', '==', true)];
+  if (profile.role === 'teacher') queries.push(ref.where('teacherId', '==', me.uid));
+  const parts = [];
+  const time = x => x.createdAt?.toMillis ? x.createdAt.toMillis() : Date.now();
+  const stops = queries.map((q, i) => q.onSnapshot(s => {
+    parts[i] = read(s);
+    const byId = new Map(parts.flat().map(x => [x.id, x]));
+    onList([...byId.values()].sort((a, b) => time(b) - time(a)));
+  }, fail));
+  return () => stops.forEach(stop => stop());
+}
+
 function startListeners() {
   stopListeners();
   startNotices();
   if (typeof startGameQListener === 'function') startGameQListener();
   if (typeof startGameScoreListener === 'function') startGameScoreListener();
-  lessonListener = db.collection('lessons').orderBy('createdAt', 'desc').onSnapshot(s => {
-    lessons = s.docs.map(d => ({ id: d.id, ...d.data() }));
-    if ($('exam-screen').classList.contains('hidden')) renderPanel();
-  }, e => toast(friendly(e), 'error'));
-
-  examListener = db.collection('exams').orderBy('createdAt', 'desc').onSnapshot(s => {
-    exams = s.docs.map(d => ({ id: d.id, ...d.data() }));
-    if ($('exam-screen').classList.contains('hidden')) renderPanel();
-  }, e => toast(friendly(e), 'error'));
+  const redraw = () => { if ($('exam-screen').classList.contains('hidden')) renderPanel(); };
+  lessonListener = listenContent('lessons', list => { lessons = list; redraw(); });
+  examListener = listenContent('exams', list => { exams = list; redraw(); });
 
   // Şagird yalnız öz UID-si ilə əlaqəli nəticələri alır; müəllim bütün nəticələri görə bilər.
   const resultsQuery = profile.role === 'teacher'
@@ -1192,6 +1209,7 @@ async function saveLessonEdit(e, id) {
     content: $('lesson-edit-content').value.trim(),
     html: richHtml('lesson-edit-content'),
     quiz: readQuiz('lesson-edit-content'),
+    ...(isAdmin ? {} : { approved: false, rejected: false }),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
   if (!data.content) return toast('Dərs mətnini yazın.', 'error');
@@ -1201,7 +1219,7 @@ async function saveLessonEdit(e, id) {
     if (file) data.filePath = uploaded = await uploadFile('lessons', file);
     await db.collection('lessons').doc(id).update(data);
     if (uploaded && old) removeFiles([old]);
-    toast('Dərs yeniləndi', 'success');
+    isAdmin ? toast('Dərs yeniləndi', 'success') : reviewSent();
     renderPanel();
   } catch (err) {
     removeFiles([uploaded]);
@@ -1378,6 +1396,7 @@ async function saveExamEdit(e, id) {
     attempts: Number($('exam-edit-attempts').value) || 0,
     deadline: $('exam-edit-deadline').value,
     questions: qs,
+    ...(isAdmin ? {} : { approved: false, rejected: false }),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
   const uploaded = [];
@@ -1386,7 +1405,7 @@ async function saveExamEdit(e, id) {
     await uploadQuestionImages(qs, uploaded);
     await db.collection('exams').doc(id).update(data);
     removeFiles(oldPaths.filter(p => !qs.some(q => q.imagePath === p)));
-    toast('Sınaq uğurla yeniləndi.', 'success');
+    isAdmin ? toast('Sınaq uğurla yeniləndi.', 'success') : reviewSent();
     setTab('exams');
   } catch (err) {
     removeFiles(uploaded);
@@ -1409,6 +1428,7 @@ async function addLesson(e) {
     quiz: readQuiz('lesson-content'),
     teacherId: me.uid,
     teacherName: profile.name,
+    approved: isAdmin,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
   };
   if (!data.content) return toast('Dərs mətnini yazın.', 'error');
@@ -1417,9 +1437,9 @@ async function addLesson(e) {
   try {
     if (file) data.filePath = uploaded = await uploadFile('lessons', file);
     await db.collection('lessons').add(data);
-    addNotice('lesson', 'Yeni dərs paylaşıldı', `${data.title} (${data.grade})`).catch(e => toast(friendly(e), 'error'));
+    if (isAdmin) addNotice('lesson', 'Yeni dərs paylaşıldı', `${data.title} (${data.grade})`).catch(e => toast(friendly(e), 'error'));
     form.reset();
-    toast('Dərs paylaşıldı', 'success');
+    isAdmin ? toast('Dərs paylaşıldı', 'success') : reviewSent();
   } catch (err) {
     removeFiles([uploaded]);
     toast(friendly(err), 'error');
@@ -1441,6 +1461,7 @@ async function addExam(e) {
     attempts: Number($('exam-new-attempts').value) || 0,
     deadline: $('exam-new-deadline').value,
     questions: qs,
+    approved: isAdmin,
     teacherId: me.uid,
     teacherName: profile.name,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1450,12 +1471,12 @@ async function addExam(e) {
   try {
     await uploadQuestionImages(qs, uploaded);
     await db.collection('exams').add(data);
-    addNotice('exam', 'Yeni sınaq paylaşıldı', `${data.title} — ${data.duration} dəqiqə, ${qs.length} sual`).catch(e => toast(friendly(e), 'error'));
+    if (isAdmin) addNotice('exam', 'Yeni sınaq paylaşıldı', `${data.title} — ${data.duration} dəqiqə, ${qs.length} sual`).catch(e => toast(friendly(e), 'error'));
     form.reset();
     const builder = form.querySelector('#builder');
     if (builder) builder.innerHTML = '';
     updateBuilderTotalPoints();
-    toast('Sınaq yaradıldı', 'success');
+    isAdmin ? toast('Sınaq yaradıldı', 'success') : reviewSent();
   } catch (err) {
     removeFiles(uploaded);
     toast(friendly(err), 'error');
@@ -4922,7 +4943,7 @@ async function openFeedbackList() {
   sheet('💬 Rəylər və təkliflər', '<div id="feedback-list" class="space-y-2"><p class="text-sm text-slate-500">Yüklənir...</p></div>');
   try {
     const snap = await db.collection('feedbacks').orderBy('createdAt', 'desc').limit(100).get();
-    feedbackList = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    feedbackList = snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(f => f.type !== 'delete_request');
     renderFeedbackList();
   } catch (e) {
     if ($('feedback-list')) $('feedback-list').innerHTML = `<p class="text-sm text-red-600">${esc(friendly(e))}</p>`;
@@ -5519,7 +5540,7 @@ function homeworkCard() {
 }
 
 function openHomeworkForm() {
-  const items = [...exams.map(x => ['exams', x]), ...lessons.map(x => ['lessons', x])].filter(([, x]) => canManage(x));
+  const items = [...exams.map(x => ['exams', x]), ...lessons.map(x => ['lessons', x])].filter(([, x]) => canManage(x) && x.approved !== false);
   if (!items.length) return toast('Əvvəlcə özünüz sınaq və ya mövzu paylaşın.', 'error');
   sheet('📌 Tapşırıq ver', `
     <label class="block text-sm font-bold">Nə tapşırılır<select id="hw-item" class="input">${items.map(([col, x]) =>
@@ -5670,6 +5691,227 @@ renderPanel = function(keepFocus = false) {
         <p class="text-sm text-slate-600 mt-1">Kartı çevir, özünü yoxla, bilmədiklərini təkrar et.</p></div>
       <button type="button" onclick="openFlashMenu()" class="btn green w-full mt-4">Başla →</button>
     </article>`);
+};
+</script>
+
+<script>
+// ---------- Hesabın silinməsi admin icazəsi ilə ----------
+// Sorğular feedbacks kolleksiyasında saxlanılır (yalnız admin oxuyur)
+async function requestDelete() {
+  if (!await askConfirm('Hesabınızın silinməsi üçün adminə sorğu göndərilsin?', { title: 'Sorğu göndərilsin?', okText: 'Göndər', danger: true })) return;
+  try {
+    await db.collection('feedbacks').doc('del_' + me.uid).set({
+      type: 'delete_request', uid: me.uid, name: profile.name || me.email, role: profile.role,
+      text: 'Hesabımın silinməsini istəyirəm.', createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    toast('Sorğu adminə göndərildi.', 'success');
+  } catch (e) {
+    toast(e?.code === 'permission-denied' ? 'Sorğunuz artıq göndərilib. Adminin cavabını gözləyin.' : friendly(e), 'error');
+  }
+}
+
+const baseStartDelete = startDelete;
+startDelete = function (btn, target, name) {
+  if (target === me.uid && !isAdmin) return requestDelete();
+  return baseStartDelete(btn, target, name);
+};
+
+// admin hesabı siləndən sonra sorğu da silinsin
+const baseFinishDelete = finishDelete;
+finishDelete = async function (btn, target) {
+  await baseFinishDelete(btn, target);
+  if (isAdmin && target !== me?.uid && !btn.isConnected) db.collection('feedbacks').doc('del_' + target).delete().catch(() => {});
+};
+
+async function openDeleteRequests() {
+  if (!isAdmin) return;
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  try {
+    const snap = await db.collection('feedbacks').where('type', '==', 'delete_request').get();
+    sheet('🗑 Silmə sorğuları', snap.docs.map(d => d.data()).map(r => `<div class="rounded-2xl border border-slate-200 p-3">
+      <b class="text-sm">${esc(r.name)}</b> <span class="text-xs text-slate-500">• ${r.role === 'teacher' ? 'Müəllim' : 'Şagird'}</span>
+      <div class="flex flex-wrap gap-2 mt-2">
+        <button type="button" class="btn danger text-xs" data-uid="${esc(r.uid)}" data-name="${esc(r.name)}" onclick="startDelete(this, this.dataset.uid, this.dataset.name)">İcazə ver və sil</button>
+        <button type="button" class="btn soft text-xs" data-uid="${esc(r.uid)}" onclick="rejectDelete(this.dataset.uid)">Rədd et</button>
+      </div></div>`).join('') || '<p class="text-sm text-slate-500">Sorğu yoxdur.</p>');
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+async function rejectDelete(uid) {
+  try {
+    await db.collection('feedbacks').doc('del_' + uid).delete();
+    toast('Sorğu rədd edildi.', 'success');
+    openDeleteRequests();
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+const cabinetBeforeApproval = openCabinet;
+openCabinet = function () {
+  cabinetBeforeApproval();
+  const last = [...document.querySelectorAll('.sheet')].pop();
+  if (!last || !profile) return;
+  if (!isAdmin) {
+    const own = last.querySelector('[onclick="startDelete(this, me.uid)"]');
+    if (own) own.textContent = '🗑 Hesabı silmək üçün icazə istə';
+  } else {
+    last.firstElementChild.insertAdjacentHTML('beforeend', '<button type="button" class="btn soft w-full" onclick="openDeleteRequests()">🗑 Silmə sorğuları</button>');
+  }
+};
+</script>
+
+<script>
+// ---------- Admin yoxlaması ----------
+function isVisible(item) { return item.approved !== false || isAdmin || item.teacherId === me?.uid; }
+
+const unapproved = () => [...exams.map(x => ['exams', x]), ...lessons.map(x => ['lessons', x])].filter(([, x]) => x.approved === false);
+
+function reviewCard() {
+  if (isAdmin) {
+    const n = unapproved().filter(([, x]) => !x.rejected).length;
+    return n ? `<button type="button" id="review-card" class="btn dark w-full mb-4" onclick="openReview()">🔎 Yoxlama gözləyənlər (${n})</button>` : '';
+  }
+  const mine = unapproved().filter(([, x]) => x.teacherId === me.uid);
+  return mine.length ? `<div id="review-card" class="card mb-4 bg-amber-50"><b class="text-sm">Hələ şagirdlərə görünməyənlər</b>
+    ${mine.map(([col, x]) => `<div class="text-sm mt-1">${col === 'exams' ? '📝' : '📘'} ${esc(x.title)} — ${x.rejected ? '<b class="text-red-600">❌ Rədd edilib, düzəldib yenidən saxlayın</b>' : '⏳ Yoxlamada'}</div>`).join('')}</div>` : '';
+}
+
+function openReview() {
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  const list = unapproved().filter(([, x]) => !x.rejected);
+  sheet('🔎 Yoxlama gözləyənlər', list.map(([col, x]) => {
+    const attr = `data-id="${esc(x.id)}" data-col="${col}"`;
+    const body = col === 'lessons'
+      ? `${lessonBody(x)}${x.filePath ? `<button type="button" data-path="${esc(x.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft text-xs">📎 Fayl</button>` : ''}
+         ${(x.quiz || []).map((q, i) => `<div class="text-sm mt-2"><b>Mini test ${i + 1}. ${esc(q.text)}</b><br>${q.options.map((o, k) => (k === q.correct ? '✅ ' : '• ') + esc(o)).join('<br>')}</div>`).join('')}`
+      : (x.questions || []).map((q, i) => `<div class="text-sm mt-2"><b>${i + 1}. ${esc(q.text)}</b>${questionImage(q)}<br>
+          ${q.type === 'open' ? 'Cavab: ' + esc(q.answer) : (q.options || []).map((o, k) => (k === Number(q.correct) ? '✅ ' : '• ') + esc(o)).join('<br>')}</div>`).join('');
+    return `<div class="rounded-2xl border border-slate-200 p-3 space-y-2">
+      <b class="block">${col === 'exams' ? '📝' : '📘'} ${esc(x.title)}</b>
+      <span class="text-xs text-slate-500">${esc(x.teacherName || '')} · ${esc(x.subject || '')} · ${esc(x.grade || '')}</span>
+      <details><summary class="text-sm font-bold cursor-pointer">Məzmuna bax</summary>${body}</details>
+      <div class="flex gap-2">
+        <button type="button" class="btn green text-xs" ${attr} onclick="decideReview(this, true)">Təsdiq et</button>
+        <button type="button" class="btn danger text-xs" ${attr} onclick="decideReview(this, false)">Rədd et</button>
+      </div></div>`;
+  }).join('') || '<p class="text-sm text-slate-500">Gözləyən yoxdur.</p>');
+  loadImages([...document.querySelectorAll('.sheet')].pop());
+}
+
+async function decideReview(btn, ok) {
+  const { id, col } = btn.dataset, item = (col === 'exams' ? exams : lessons).find(x => x.id === id);
+  if (!isAdmin || !item) return;
+  btn.disabled = true;
+  try {
+    await db.collection(col).doc(id).update(ok ? { approved: true, rejected: false } : { rejected: true });
+    Object.assign(item, ok ? { approved: true } : { rejected: true });
+    if (ok) addNotice(col === 'exams' ? 'exam' : 'lesson', col === 'exams' ? 'Yeni sınaq paylaşıldı' : 'Yeni dərs paylaşıldı', `${item.title} (${item.grade || 'Ümumi'})`).catch(() => {});
+    toast(ok ? 'Təsdiq edildi.' : 'Rədd edildi.', 'success');
+    renderPanel();
+    openReview();
+  } catch (e) { btn.disabled = false; toast(friendly(e), 'error'); }
+}
+
+const _renderPanelBeforeReview = renderPanel;
+renderPanel = function(keepFocus = false) {
+  _renderPanelBeforeReview(keepFocus);
+  if (!profile || profile.role !== 'teacher' || !['exams', 'lessons'].includes(tab)) return;
+  $('review-card')?.remove();
+  $('dashboard-panel').insertAdjacentHTML('afterbegin', reviewCard());
+};
+</script>
+
+<script>
+// ---------- Yoxlama xəbəri ----------
+function reviewSent() {
+  sheet('⏳ Admin yoxlamasına göndərildi', '<p class="text-sm">Sınaq və ya mövzu izahı admin yoxlanışına getdi. Admin təsdiq etdikdən sonra paylaşılacaq.</p>');
+}
+
+// ---------- Ulduz və rəy ----------
+let ratings = [], ratingListener = null;
+
+const _startListenersBeforeRating = startListeners;
+startListeners = function() {
+  _startListenersBeforeRating();
+  ratingListener = db.collection('ratings').onSnapshot(s => {
+    ratings = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    if ($('exam-screen').classList.contains('hidden')) renderPanel(true);
+  }, e => toast(friendly(e), 'error'));
+};
+const _stopListenersBeforeRating = stopListeners;
+stopListeners = function() {
+  _stopListenersBeforeRating();
+  if (ratingListener) ratingListener();
+  ratingListener = null;
+  ratings = [];
+};
+
+function ratingInfo(examId) {
+  const list = ratings.filter(r => r.examId === examId);
+  const sum = list.reduce((t, r) => t + r.stars, 0);
+  // az səsli sınaq tək bir 5 ulduzla birinci olmasın deyə 3 orta səs əlavə edilir
+  return { list, avg: list.length ? sum / list.length : 0, score: (sum + 9) / (list.length + 3) };
+}
+
+function ratingCard() {
+  const student = profile.role === 'student';
+  const open = student ? exams.filter(forMe) : exams;
+  const top = open.filter(x => x.approved !== false)
+    .map(x => ({ x, ...ratingInfo(x.id) }))
+    .filter(t => t.list.length && t.avg >= 4)
+    .sort((a, b) => b.score - a.score).slice(0, 3);
+  const solved = student ? exams.filter(x => results.some(r => r.examId === x.id && r.studentId === me.uid)) : [];
+  if (!top.length && !solved.length) return '';
+  const btn = (fn, id, text) => `<button type="button" class="btn soft text-xs" data-id="${esc(id)}" onclick="${fn}(this.dataset.id)">${text}</button>`;
+  return `<div id="rating-card" class="card mb-4 space-y-2">
+    ${top.length ? '<b class="text-sm block">⭐ Tövsiyə olunan sınaqlar</b>' : ''}
+    ${top.map(t => `<div class="flex justify-between items-center gap-2 text-sm"><span>${esc(t.x.title)} · ⭐ ${t.avg.toFixed(1)} (${t.list.length})</span>
+      <span class="flex gap-1">${btn('showReviews', t.x.id, 'Rəylər')}${student ? btn('beginExam', t.x.id, 'Başla') : ''}</span></div>`).join('')}
+    ${solved.length ? `<details><summary class="text-sm font-bold cursor-pointer">Həll etdiyin sınaqları qiymətləndir</summary>
+      ${solved.map(x => `<div class="flex justify-between items-center gap-2 text-sm mt-2"><span>${esc(x.title)}</span>${btn('rateExam', x.id, ratings.some(r => r.examId === x.id && r.studentId === me.uid) ? 'Rəyi dəyiş' : '⭐ Qiymətləndir')}</div>`).join('')}</details>` : ''}
+  </div>`;
+}
+
+function rateExam(id) {
+  const old = ratings.find(r => r.examId === id && r.studentId === me.uid);
+  sheet('⭐ Sınağı qiymətləndir', `<form data-id="${esc(id)}" onsubmit="saveRating(event)" class="space-y-2">
+    <select name="stars" required class="input"><option value="">Ulduz seçin</option>
+      ${[5, 4, 3, 2, 1].map(n => `<option value="${n}" ${old?.stars === n ? 'selected' : ''}>${'★'.repeat(n)}${'☆'.repeat(5 - n)}</option>`).join('')}</select>
+    <textarea name="text" maxlength="500" rows="3" class="input" placeholder="Rəyiniz (istəyə görə)">${esc(old?.text || '')}</textarea>
+    <button class="btn green w-full">Göndər</button></form>`);
+}
+
+async function saveRating(e) {
+  e.preventDefault();
+  const form = e.target, examId = form.dataset.id;
+  try {
+    await db.collection('ratings').doc(`${examId}_${me.uid}`).set({
+      examId, studentId: me.uid,
+      name: String(profile.name || '').split(' ')[0],
+      stars: Number(form.elements.stars.value),
+      text: form.elements.text.value.trim(),
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    form.closest('.sheet').remove();
+    toast('Rəyiniz üçün təşəkkürlər!', 'success');
+  } catch (err) { toast(friendly(err), 'error'); }
+}
+
+function showReviews(id) {
+  sheet('Rəylər', ratingInfo(id).list.map(r => `<div class="rounded-2xl bg-slate-50 p-3 text-sm">
+    <b>${esc(r.name)}</b> ${'★'.repeat(r.stars)}<p class="break-words">${esc(r.text)}</p>
+    ${isAdmin ? `<button type="button" class="text-red-600 font-bold text-xs" data-id="${esc(r.id)}" onclick="deleteRating(this)">Sil</button>` : ''}</div>`).join(''));
+}
+
+async function deleteRating(btn) {
+  try { await db.collection('ratings').doc(btn.dataset.id).delete(); btn.parentElement.remove(); }
+  catch (e) { toast(friendly(e), 'error'); }
+}
+
+const _renderPanelBeforeRating = renderPanel;
+renderPanel = function(keepFocus = false) {
+  _renderPanelBeforeRating(keepFocus);
+  $('rating-card')?.remove();
+  if (profile && tab === 'exams') $('dashboard-panel').insertAdjacentHTML('afterbegin', ratingCard());
 };
 </script>
 
