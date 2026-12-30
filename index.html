@@ -97,6 +97,12 @@ tailwind.config = {
 </style>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1976d2">
+<style>
+.news-window{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-align:left}
+#news-track{display:inline-block;padding-left:100%;animation:newsmove 20s linear infinite}
+@keyframes newsmove{to{transform:translateX(-100%)}}
+@media (prefers-reduced-motion:reduce){#news-track{display:block;padding:0;animation:none;overflow:hidden;text-overflow:ellipsis}}
+</style>
 </head>
 <body class="min-h-screen flex flex-col">
 
@@ -209,7 +215,12 @@ tailwind.config = {
         <button onclick="logout()" class="px-3.5 py-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">Çıxış</button>
       </div>
     </div>
-  </header>
+    <div id="news-bar" class="hidden px-3 pb-2">
+    <button type="button" onclick="openNews()" class="w-full flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-sm font-bold px-3 py-2 overflow-hidden">
+      <span>📰</span><span class="news-window"><span id="news-track"></span></span>
+    </button>
+  </div>
+</header>
 
   <main class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
     <nav id="dashboard-tabs"></nav>
@@ -455,6 +466,55 @@ function startNotices() {
     if ($('notice-panel')) { renderNotices(); markSeen(); }
     updateBadge();
   }, e => toast(friendly(e), 'error'));
+  const stopNotices = noticeListener;
+  const stopNews = db.collection('notifications').where('type', '==', 'news').onSnapshot(s => {
+    news = s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => noticeTime(b) - noticeTime(a)).slice(0, 10);
+    renderNews();
+  }, e => toast(friendly(e), 'error'));
+  noticeListener = () => { stopNotices(); stopNews(); news = []; };
+}
+
+// ---------- Xəbər axını ----------
+let news = [];
+function renderNews() {
+  const bar = $('news-bar');
+  bar.classList.toggle('hidden', !news.length && !isAdmin);
+  const text = news.map(n => `${n.title} — ${n.text}`.replace(/\s+/g, ' ')).join('     •     ') || 'Xəbər əlavə etmək üçün toxunun';
+  const track = $('news-track');
+  if (track.textContent !== text) {
+    track.textContent = text;
+    track.style.animationDuration = Math.max(12, Math.round((track.scrollWidth || text.length * 8) / 60)) + 's';
+  }
+  if ($('news-list')) $('news-list').innerHTML = news.map(n => `
+    <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3">
+      <div class="font-bold text-sm">${esc(n.title)}</div>
+      <p class="text-sm text-slate-600 mt-1 whitespace-pre-line break-words">${esc(n.text)}</p>
+      <div class="flex justify-between gap-2 mt-2 text-[11px] text-slate-400">
+        <span>${esc(new Date(noticeTime(n)).toLocaleDateString('az-AZ'))}</span>
+        ${isAdmin ? `<button type="button" onclick="deleteNotice('${n.id}')" class="text-red-600 font-bold">Sil</button>` : ''}
+      </div>
+    </div>`).join('') || '<p class="text-sm text-slate-500">Hələ xəbər yoxdur.</p>';
+}
+function openNews() {
+  sheet('📰 Xəbərlər və elanlar', `${isAdmin ? `
+    <form onsubmit="sendNews(event)" class="space-y-2 pb-3 border-b border-slate-100">
+      <input id="news-title" required maxlength="100" class="input" placeholder="Xəbərin başlığı">
+      <textarea id="news-text" required maxlength="500" rows="3" class="input" placeholder="Ətraflı mətn"></textarea>
+      <button class="btn green w-full">Elan et</button>
+    </form>` : ''}<div id="news-list" class="space-y-2"></div>`);
+  renderNews();
+}
+async function sendNews(e) {
+  e.preventDefault();
+  if (!isAdmin) return;
+  const form = e.target, btn = e.submitter;
+  if (btn) btn.disabled = true;
+  try {
+    await addNotice('news', $('news-title').value.trim(), $('news-text').value.trim());
+    form.reset();
+    toast('Xəbər paylaşıldı', 'success');
+  } catch (err) { toast(friendly(err), 'error'); }
+  finally { if (btn) btn.disabled = false; }
 }
 
 function updateBadge() {
@@ -501,7 +561,7 @@ function toggleNotices() {
 }
 
 function renderNotices() {
-  const icons = { exam: '📝', lesson: '📚', message: '💬' };
+  const icons = { exam: '📝', lesson: '📚', message: '💬', news: '📰' };
   $('notice-list').innerHTML = notices.map(n => `
     <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3">
       <div class="font-bold text-sm">${icons[n.type] || '💬'} ${esc(n.title)}</div>
