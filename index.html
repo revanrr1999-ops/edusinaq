@@ -566,9 +566,16 @@ async function sendNews(e) {
   if (btn) btn.disabled = true;
   try {
     const title = $('news-title').value.trim(), text = $('news-text').value.trim();
-    if (newsEditId) await db.collection('notifications').doc(newsEditId).update({ title, text });
-    else await addNotice('news', title, text);
-    toast(newsEditId ? 'Xəbər düzəldildi' : 'Xəbər paylaşıldı', 'success');
+    let edited = false;
+    if (newsEditId) {
+      // redaktə olunan xəbər artıq silinibsə, yenisi kimi paylaşılır
+      try {
+        await db.collection('notifications').doc(newsEditId).update({ title, text });
+        edited = true;
+      } catch (err) { if (err.code !== 'not-found') throw err; }
+    }
+    if (!edited) await addNotice('news', title, text);
+    toast(edited ? 'Xəbər düzəldildi' : 'Xəbər paylaşıldı', 'success');
     newsEditId = null;
     form.reset();
     $('news-submit').textContent = 'Elan et';
