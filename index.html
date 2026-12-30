@@ -4580,6 +4580,7 @@ function renderSubjectExamsPage() {
                 ${canManage(x)
                   ? `<button type="button" onclick="editExam('${esc(x.id)}')" class="btn green !py-1.5 !px-3 text-xs">Redaktə</button>
                      <button type="button" onclick="showStats('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">📊</button>
+                     <button type="button" onclick="printExam('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">🖨 Çap</button>
                      <button type="button" onclick="deleteDoc('exams','${esc(x.id)}')" class="btn danger !py-1.5 !px-3 text-xs">Sil</button>`
                   : `<span class="text-xs text-slate-500">${esc(x.teacherName || '')}</span>`}
               </div>`}
@@ -5437,6 +5438,238 @@ renderPanel = function(keepFocus = false) {
         <div class="card"><b class="block text-sm mb-2">🎖 Nişanlarım · ✅ ${gameState().passed.length} mövzu keçilib</b>${badges(myResults())}</div>
       </div>`);
   }
+};
+</script>
+
+<style>
+  #print-view { position: fixed; inset: 0; z-index: 300; background: #fff; color: #000; overflow: auto; padding: 16px; }
+  #print-view .pq { break-inside: avoid; margin-bottom: 14px; }
+  #print-view img { max-width: 100%; max-height: 90mm; }
+  @media print {
+    html.night { filter: none; }
+    body > *:not(#print-view) { display: none !important; }
+    body { background: #fff; display: block; min-height: 0; }
+    #print-view { position: static; overflow: visible; padding: 0; }
+    #print-view .no-print { display: none; }
+  }
+</style>
+<script>
+// ---------- 1. Zəif mövzular ----------
+function weakTopics() {
+  const student = profile.role === 'student', latest = new Map();
+  [...results].sort((a, b) => getDocTimeMs(a) - getDocTimeMs(b)).forEach(r => {
+    if (!student || r.studentId === me.uid) latest.set(r.studentId + '|' + r.examId, r);
+  });
+  const stats = {};
+  latest.forEach(r => {
+    const x = exams.find(e => e.id === r.examId);
+    if (!x || (!student && !canManage(x) && !canPostIn(x.subject || ''))) return;
+    const t = stats[x.id] ||= { x, wrong: 0, total: 0 };
+    (x.questions || []).forEach((q, i) => { t.total++; if (!isRight(q, (r.answers || {})[i])) t.wrong++; });
+  });
+  return Object.values(stats).filter(t => t.wrong).map(t => ({ ...t, percent: Math.round(t.wrong / t.total * 100) }))
+    .sort((a, b) => b.percent - a.percent).slice(0, 5);
+}
+
+function weakCard() {
+  return `<div id="weak-card" class="card mb-5"><b class="block">📉 Zəif mövzular</b>
+    <p class="text-xs text-slate-500 mb-2">${profile.role === 'student' ? 'Ən çox səhv etdiyin mövzular' : 'Şagirdlərin ən çox səhv etdiyi mövzular'}</p>
+    ${weakTopics().map(t => {
+      const lesson = findMatchingLessonForExam(t.x);
+      return `<div class="flex justify-between items-center gap-2 border-t border-slate-100 py-2">
+        <span class="text-sm"><b>${esc(t.x.title)}</b><br><span class="text-xs text-red-600">${t.percent}% səhv</span></span>
+        ${lesson ? `<button type="button" class="btn soft text-xs" data-id="${esc(lesson.id)}" onclick="openKonspektModal(this.dataset.id)">İzahı oxu</button>` : ''}
+      </div>`;
+    }).join('') || '<p class="text-sm text-slate-500">Hələ səhv yoxdur.</p>'}
+  </div>`;
+}
+
+// ---------- 2. Ev tapşırığı (sınağın və ya mövzunun içində "hw" sahəsi) ----------
+const homeworkItems = () => [...exams.map(x => ({ ...x, col: 'exams' })), ...lessons.map(x => ({ ...x, col: 'lessons' }))].filter(x => x.hw);
+const inClass = (grade, cls) => !cls || className(grade) === cls || className(grade).split('-')[0] === cls;
+const lateText = hw => hw.deadline && new Date(hw.deadline + 'T23:59:59') < new Date() ? ' · vaxtı keçib' : '';
+
+function homeworkDone(item, uid, passed) {
+  if (item.col === 'lessons') return passed.includes(item.id);
+  return results.some(r => r.studentId === uid && r.examId === item.id && (getDocTimeMs(r) || Date.now()) >= item.hw.at);
+}
+
+function homeworkCard() {
+  const student = profile.role === 'student';
+  const list = homeworkItems().filter(x => student ? inClass(profile.grade, x.hw.class) : canManage(x));
+  const passed = student ? gameState().passed : [];
+  return `<div id="hw-card" class="card mb-5">
+    <div class="flex justify-between items-center gap-2 mb-2"><b>📌 Ev tapşırığı</b>
+      ${student ? '' : '<button type="button" class="btn green text-xs" onclick="openHomeworkForm()">+ Tapşırıq ver</button>'}</div>
+    ${list.map(x => {
+      const attr = `data-id="${esc(x.id)}" data-col="${x.col}"`;
+      const done = student && homeworkDone(x, me.uid, passed);
+      return `<div class="border-t border-slate-100 py-2">
+        <b class="text-sm block">${x.col === 'exams' ? '📝' : '📘'} ${esc(x.title)}</b>
+        <span class="text-xs text-slate-500">${esc(x.hw.class || 'Bütün siniflər')}${x.hw.deadline ? ' · son tarix ' + esc(x.hw.deadline) : ''}${done ? '' : lateText(x.hw)}</span>
+        <div class="flex flex-wrap gap-2 mt-1">
+          ${!student ? `<button type="button" class="btn soft text-xs" ${attr} onclick="showHomeworkStatus(this.dataset.col, this.dataset.id)">Kim etməyib?</button>
+              <button type="button" class="btn danger text-xs" ${attr} onclick="removeHomework(this.dataset.col, this.dataset.id)">Ləğv et</button>`
+            : done ? '<span class="text-sm font-bold text-green-700">✅ Yerinə yetirilib</span>'
+            : x.col === 'exams' ? `<button type="button" class="btn green text-xs" ${attr} onclick="beginExam(this.dataset.id)">Sınağa başla</button>`
+            : `<button type="button" class="btn green text-xs" ${attr} onclick="openHomeworkLesson(this.dataset.id)">Mövzunu aç</button>`}
+        </div></div>`;
+    }).join('') || '<p class="text-sm text-slate-500">Aktiv tapşırıq yoxdur.</p>'}
+  </div>`;
+}
+
+function openHomeworkForm() {
+  const items = [...exams.map(x => ['exams', x]), ...lessons.map(x => ['lessons', x])].filter(([, x]) => canManage(x));
+  if (!items.length) return toast('Əvvəlcə özünüz sınaq və ya mövzu paylaşın.', 'error');
+  sheet('📌 Tapşırıq ver', `
+    <label class="block text-sm font-bold">Nə tapşırılır<select id="hw-item" class="input">${items.map(([col, x]) =>
+      `<option value="${col}:${esc(x.id)}">${col === 'exams' ? '📝' : '📘'} ${esc(x.title)}</option>`).join('')}</select></label>
+    <label class="block text-sm font-bold">Sinif (boş = hamı)<input id="hw-class" class="input" placeholder="9-A və ya 9"></label>
+    <label class="block text-sm font-bold">Son tarix<input id="hw-date" type="date" class="input"></label>
+    <button type="button" class="btn green w-full" onclick="saveHomework(this)">Tapşır</button>`);
+}
+
+async function saveHomework(btn) {
+  const [col, id] = $('hw-item').value.split(':'), text = $('hw-class').value.trim(), cls = className(text);
+  if (text && !cls) return toast('Sinfi rəqəmlə yazın, məsələn 9-A.', 'error');
+  const item = (col === 'exams' ? exams : lessons).find(x => x.id === id);
+  btn.disabled = true;
+  try {
+    await db.collection(col).doc(id).update({ hw: { class: cls, deadline: $('hw-date').value, at: Date.now() } });
+    addNotice(col === 'exams' ? 'exam' : 'lesson', 'Yeni ev tapşırığı', `${item.title} (${cls || 'hamı'})`).catch(() => {});
+    btn.closest('.sheet').remove();
+    toast('Tapşırıq verildi.', 'success');
+  } catch (e) { btn.disabled = false; toast(friendly(e), 'error'); }
+}
+
+async function removeHomework(col, id) {
+  if (!await askConfirm('Tapşırıq ləğv edilsin?', { okText: 'Ləğv et', danger: true })) return;
+  try { await db.collection(col).doc(id).update({ hw: null }); }
+  catch (e) { toast(friendly(e), 'error'); }
+}
+
+async function showHomeworkStatus(col, id) {
+  const item = homeworkItems().find(x => x.col === col && x.id === id);
+  if (!item) return;
+  try {
+    const snap = await db.collection('profiles').where('role', '==', 'student').get();
+    const students = snap.docs.map(d => ({ ...d.data(), uid: d.id })).filter(p => inClass(p.grade, item.hw.class));
+    const missing = students.filter(p => !homeworkDone(item, p.uid, p.game?.passed || []));
+    sheet('📌 ' + esc(item.title), `<p class="text-sm font-bold">${students.length - missing.length} / ${students.length} şagird edib</p>
+      <b class="block text-sm">Etməyənlər</b>
+      ${missing.map(p => `<div class="text-sm border-b border-slate-100 py-1">${esc(p.name)} (${esc(p.grade)})</div>`).join('') || '<p class="text-sm">Hamı edib 🎉</p>'}`);
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+function openHomeworkLesson(id) {
+  const l = lessons.find(x => x.id === id);
+  if (!l) return;
+  sheet('📘 ' + esc(l.title), `${lessonBody(l)}
+    ${l.filePath ? `<button type="button" data-path="${esc(l.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft">📎 Əlavə faylı aç</button>` : ''}
+    ${l.quiz?.length ? quizButton(l) : `<button type="button" class="btn green w-full" data-id="${esc(l.id)}" onclick="markLessonRead(this)">Oxudum ✓</button>`}`);
+}
+
+async function markLessonRead(btn) {
+  const g = gameState(), id = btn.dataset.id;
+  btn.closest('.sheet').remove();
+  const saving = g.passed.includes(id) ? null : saveGame({ ...g, passed: [...g.passed, id] });
+  renderPanel();
+  await saving;
+}
+
+// ---------- 4. Flaş kartlar ----------
+let flash = null;
+const flashBack = q => String(q.type === 'open' ? q.answer : (q.options || [])[q.correct] || '').split('|')[0].trim();
+function flashPool() {
+  return [...gameQuestions.map(q => ({ q, subject: q.subject || 'Ümumi' })),
+    ...exams.filter(forMe).flatMap(x => (x.questions || []).map(q => ({ q, subject: x.subject || 'Ümumi' })))]
+    .filter(c => c.q.text && flashBack(c.q));
+}
+
+function openFlashMenu() {
+  const subjects = [...new Set(flashPool().map(c => c.subject))];
+  if (!subjects.length) return toast('Kart üçün hələ sual yoxdur.', 'error');
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet('🃏 Flaş kartlar', `<p class="text-sm text-slate-600">Fənni seçin. Bilmədiyiniz kart sona qayıdır.</p>
+    ${subjects.map(v => `<button type="button" class="btn soft w-full" data-s="${esc(v)}" onclick="startFlash(this.dataset.s)">${esc(v)}</button>`).join('')}`);
+}
+
+function startFlash(subject) {
+  const list = shuffled(flashPool().filter(c => c.subject === subject)).slice(0, 20);
+  flash = { list, total: list.length };
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet('🃏 ' + esc(subject), '<div id="flash-box" class="space-y-3"></div>');
+  renderFlash(false);
+}
+
+function renderFlash(flipped) {
+  const box = $('flash-box');
+  if (!box) return;
+  if (!flash.list.length) {
+    box.innerHTML = `<p class="text-center font-black text-lg">🎉 ${flash.total} kartın hamısını bildin!</p><button type="button" class="btn green w-full" onclick="openFlashMenu()">Yeni dəst</button>`;
+    return;
+  }
+  const { q } = flash.list[0];
+  box.innerHTML = `<p class="text-xs font-bold text-slate-500">Qalan kart: ${flash.list.length}</p>
+    <button type="button" class="w-full rounded-3xl border-2 p-6 text-center ${flipped ? 'border-green-500 bg-green-50' : 'border-indigo-200 bg-indigo-50'}" style="min-height:180px" onclick="renderFlash(${!flipped})">
+      <span class="block font-extrabold text-lg break-words">${esc(flipped ? flashBack(q) : q.text)}</span>
+      <span class="block text-xs text-slate-500 mt-3">Çevirmək üçün toxun</span></button>
+    ${flipped ? '' : questionImage(q)}
+    ${flipped ? `<div class="grid grid-cols-2 gap-2"><button type="button" class="btn danger" onclick="nextFlash(false)">Bilmədim</button><button type="button" class="btn green" onclick="nextFlash(true)">Bildim ✓</button></div>` : ''}`;
+  loadImages(box);
+}
+
+function nextFlash(known) {
+  const card = flash.list.shift();
+  if (!known) flash.list.push(card);
+  renderFlash(false);
+}
+
+// ---------- 5. Sınağı çapa vermək / PDF ----------
+async function printExam(id) {
+  const x = exams.find(v => v.id === id);
+  if (!x) return;
+  $('print-view')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div id="print-view">
+    <div class="no-print flex flex-wrap gap-2 mb-4">
+      <button type="button" class="btn green" id="print-go" disabled>Hazırlanır...</button>
+      <label class="btn soft"><input type="checkbox" onchange="document.getElementById('print-key').hidden = !this.checked"> Cavab açarı</label>
+      <button type="button" class="btn soft" onclick="document.getElementById('print-view').remove()">Bağla</button>
+    </div>
+    <h1 class="text-xl font-black text-center">${esc(x.title)}</h1>
+    <p class="text-sm mb-4">${esc(x.subject || '')} · ${esc(x.grade || '')}<br>Ad, soyad: ______________________  Sinif: ______</p>
+    ${(x.questions || []).map((q, i) => `<div class="pq"><b>${i + 1}. ${esc(q.text)}</b>${questionImage(q)}
+      ${q.type === 'open' ? '<p style="margin-top:14px">Cavab: ________________________________</p>'
+        : (q.options || []).map((o, k) => String(o).trim() ? `<div>${'ABCDE'[k]}) ${esc(o)}</div>` : '').join('')}</div>`).join('')}
+    <div id="print-key" hidden><h2 class="font-black">Cavab açarı</h2>
+      ${(x.questions || []).map((q, i) => `<div>${i + 1}. ${q.type === 'open' ? esc(q.answer) : 'ABCDE'[q.correct]}</div>`).join('')}</div>
+  </div>`);
+  const view = $('print-view');
+  loadImages(view);
+  await Promise.all([...view.querySelectorAll('img')].map(img => new Promise(done => {
+    const timer = setInterval(() => { if ((img.src && img.complete) || img.alt === 'Şəkil yüklənmədi') { clearInterval(timer); done(); } }, 200);
+    setTimeout(() => { clearInterval(timer); done(); }, 8000);
+  })));
+  const go = view.querySelector('#print-go');
+  go.disabled = false;
+  go.textContent = '🖨 Çap et / PDF saxla';
+  go.onclick = () => window.print();
+}
+
+// ---------- Ekrana yerləşdirmə ----------
+const _renderPanelBeforeTools = renderPanel;
+renderPanel = function(keepFocus = false) {
+  _renderPanelBeforeTools(keepFocus);
+  if (!profile) return;
+  const panel = $('dashboard-panel'), stats = panel.querySelector('.grid.grid-cols-3');
+  if (tab === 'exams' && !$('hw-card')) stats?.insertAdjacentHTML('afterend', homeworkCard());
+  if (tab === 'results' && !$('weak-card')) stats?.insertAdjacentHTML('afterend', weakCard());
+  if (tab === 'games' && !$('flash-card')) panel.querySelector('.grid.sm\\:grid-cols-2:not(:has(.grid))')?.insertAdjacentHTML('afterbegin', `
+    <article id="flash-card" class="card flex flex-col justify-between">
+      <div><h3 class="font-extrabold text-lg">🃏 Flaş kartlar</h3>
+        <p class="text-sm text-slate-600 mt-1">Kartı çevir, özünü yoxla, bilmədiklərini təkrar et.</p></div>
+      <button type="button" onclick="openFlashMenu()" class="btn green w-full mt-4">Başla →</button>
+    </article>`);
 };
 </script>
 
