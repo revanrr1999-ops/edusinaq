@@ -743,6 +743,7 @@ function startListeners() {
         return bt - at;
       });
     }
+    syncExamScores();
     if ($('exam-screen').classList.contains('hidden')) renderPanel();
   }, e => toast(friendly(e), 'error'));
 }
@@ -1176,6 +1177,7 @@ function editLesson(id) {
     </form>
   </div>`;
   mountEditor('lesson-edit-content', l);
+  mountQuizForm('lesson-edit-content', l.quiz);
 }
 
 async function saveLessonEdit(e, id) {
@@ -1189,6 +1191,7 @@ async function saveLessonEdit(e, id) {
     grade: $('lesson-edit-grade').value.trim(),
     content: $('lesson-edit-content').value.trim(),
     html: richHtml('lesson-edit-content'),
+    quiz: readQuiz('lesson-edit-content'),
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   };
   if (!data.content) return toast('Dərs mətnini yazın.', 'error');
@@ -1403,6 +1406,7 @@ async function addLesson(e) {
     grade: $('lesson-grade').value.trim(),
     content: $('lesson-content').value.trim(),
     html: richHtml('lesson-content'),
+    quiz: readQuiz('lesson-content'),
     teacherId: me.uid,
     teacherName: profile.name,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1718,9 +1722,12 @@ async function clearAllResults() {
   try {
     const docs = await db.collection('results').get();
     const allDocs = docs.docs;
-    for (let i = 0; i < allDocs.length; i += 450) {
+    for (let i = 0; i < allDocs.length; i += 225) {
       const batch = db.batch();
-      allDocs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
+      allDocs.slice(i, i + 225).forEach(doc => {
+        batch.delete(doc.ref);
+        batch.delete(db.collection('game_scores').doc('exam_' + doc.id));
+      });
       await batch.commit();
     }
     toast('Bütün nəticələr silindi.', 'success');
@@ -2442,7 +2449,8 @@ function gameState() {
   return {
     days: [...new Set([...(p.days || []), ...(local.days || [])])].sort().slice(-400),
     bonus: Math.max(p.bonus || 0, local.bonus || 0),
-    last: [p.last, local.last].filter(Boolean).sort().pop() || ''
+    last: [p.last, local.last].filter(Boolean).sort().pop() || '',
+    passed: [...new Set([...(p.passed || []), ...(local.passed || [])])]
   };
 }
 async function saveGame(game) {
@@ -2535,7 +2543,7 @@ async function nextDaily() {
     const gain = daily.right * 10 + 10;
     $('daily-box').closest('.sheet').remove();
     toast(`${daily.right}/${daily.list.length} düzgün · +${gain} XP 🔥`, 'success');
-    const saving = saveGame({ days: [...new Set([...g.days, today])], bonus: g.bonus + gain, last: today });
+    const saving = saveGame({ ...g, days: [...new Set([...g.days, today])], bonus: g.bonus + gain, last: today });
     renderPanel();
     await saving;
   }
@@ -3111,9 +3119,11 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 function startGameScoreListener() {
   if (gameScoreListener) gameScoreListener();
   if (!db || !me) return;
-  gameScoreListener = db.collection('game_scores').orderBy('createdAt', 'desc').limit(200).onSnapshot(s => {
+  gameScoreListener = db.collection('game_scores').where('createdAt', '>=', new Date(Date.now() - WEEK_MS)).orderBy('createdAt', 'desc').limit(1000).onSnapshot(s => {
     const remote = s.docs.map(d => ({ id: d.id, ...d.data() }));
     gameScores = remote.sort((a, b) => getDocTimeMs(b) - getDocTimeMs(a));
+    scoresReady = true;
+    syncExamScores();
     if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
   }, () => {
@@ -3157,7 +3167,7 @@ function getDocTimeMs(d) {
 function weeklyExamLeaders(limit = 10) {
   const cutoff = Date.now() - WEEK_MS;
   const byStudent = {};
-  results.forEach(r => {
+  sharedExamResults().forEach(r => {
     const t = getDocTimeMs(r);
     if (t && t < cutoff) return;
     if (!r.studentId) return;
@@ -3188,7 +3198,7 @@ function weeklyExamLeaders(limit = 10) {
 function weeklyGameLeaders(limit = 10) {
   const cutoff = Date.now() - WEEK_MS;
   const byStudent = {};
-  gameScores.forEach(g => {
+  gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge').forEach(g => {
     const t = getDocTimeMs(g);
     if (t && t < cutoff) return;
     if (!g.studentId) return;
@@ -3364,13 +3374,13 @@ async function deleteStudentWeeklyGameScores(studentId, studentName) {
   if (!await askConfirm(`"${studentName}" adlı şagirdin həftəlik oyun xalları silinsin?`, { title: 'Xallar silinsin?', okText: 'Sil', danger: true })) return;
   try {
     const snap = await db.collection('game_scores').where('studentId', '==', studentId).get();
-    const docs = snap.docs;
+    const docs = snap.docs.filter(d => d.data().mode !== 'exam');
     for (let i = 0; i < docs.length; i += 450) {
       const batch = db.batch();
       docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
       await batch.commit();
     }
-    gameScores = gameScores.filter(g => g.studentId !== studentId);
+    gameScores = gameScores.filter(g => g.studentId !== studentId || g.mode === 'exam');
     try { localStorage.setItem('edusinaq_game_scores', JSON.stringify(gameScores.slice(0, 100))); } catch {}
     renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
@@ -3393,13 +3403,17 @@ async function deleteWeeklyExamResults(studentId = '', studentName = '') {
   if (!await askConfirm(`${who} son 7 gündəki ${list.length} sınaq nəticəsi silinsin? Nəticələr tarixçədən də silinəcək və geri qaytarılmır.`,
     { title: 'Sınaq xalları silinsin?', okText: 'Sil', danger: true })) return;
   try {
-    for (let i = 0; i < list.length; i += 450) {
+    for (let i = 0; i < list.length; i += 225) {
       const batch = db.batch();
-      list.slice(i, i + 450).forEach(r => batch.delete(db.collection('results').doc(r.id)));
+      list.slice(i, i + 225).forEach(r => {
+        batch.delete(db.collection('results').doc(r.id));
+        batch.delete(db.collection('game_scores').doc('exam_' + r.id));
+      });
       await batch.commit();
     }
     const gone = new Set(list.map(r => r.id));
     results = results.filter(r => !gone.has(r.id));
+    gameScores = gameScores.filter(g => !gone.has(g.resultId));
     renderWeeklyLeaderboardModal();
     renderPanel(true);
     toast('Sınaq nəticələri silindi.', 'success');
@@ -3413,13 +3427,13 @@ async function clearWeeklyGameScores() {
   if (!await askConfirm('Bütün həftəlik oyun xalları sıfırlansın? Bu əməliyyat geri qaytarılmır.', { title: 'Oyun xalları sıfırlansın?', okText: 'Sıfırla', danger: true })) return;
   try {
     const snap = await db.collection('game_scores').get();
-    const docs = snap.docs;
+    const docs = snap.docs.filter(d => d.data().mode !== 'exam');
     for (let i = 0; i < docs.length; i += 450) {
       const batch = db.batch();
       docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
       await batch.commit();
     }
-    gameScores = [];
+    gameScores = gameScores.filter(g => g.mode === 'exam');
     try { localStorage.removeItem('edusinaq_game_scores'); } catch {}
     renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
@@ -3434,6 +3448,8 @@ async function deleteSingleResult(id) {
   if (!await askConfirm('Bu sınaq nəticəsi silinsin?', { title: 'Nəticə silinsin?', okText: 'Sil', danger: true })) return;
   try {
     await db.collection('results').doc(id).delete();
+    await db.collection('game_scores').doc('exam_' + id).delete().catch(() => {});
+    gameScores = gameScores.filter(g => g.resultId !== id);
     toast('Nəticə silindi.', 'success');
   } catch (e) {
     toast('Silmək mümkün olmadı: ' + friendly(e), 'error');
@@ -4750,6 +4766,7 @@ function lessonCards(openIds) {
         </summary>
         <div class="px-4 pb-4 border-t border-slate-100">
           <div class="mt-3">${lessonBody(l)}</div>
+          ${quizButton(l)}
           ${l.filePath ? `<button type="button" data-path="${esc(l.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft mt-3">📎 Əlavə faylı aç</button>` : ''}
         </div>
       </details>
@@ -4784,6 +4801,7 @@ function renderLessonsTab() {
       <div id="lessons-list-container" class="grid sm:grid-cols-2 gap-4">${lessonCards(new Set())}</div>
     </div>`;
   mountEditor('lesson-content');
+  mountQuizForm('lesson-content');
 }
 
 const _renderPanelBeforeLessons = renderPanel;
@@ -5063,6 +5081,362 @@ collectQuestionsFromBuilder = function () {
     if (point && (q.imagePath || q.file)) q.point = JSON.parse(point);
     return q;
   });
+};
+</script>
+
+<script>
+// ---------- Hamının gördüyü sınaq liderləri ----------
+// Şagird yalnız öz nəticələrini oxuya bilir, ona görə xalın surəti game_scores-a yazılır
+let scoresReady = false;
+const sharedTried = new Set();
+
+function syncExamScores() {
+  if (!scoresReady || !me || profile?.role !== 'student') return;
+  const have = new Set(gameScores.map(g => g.resultId).filter(Boolean));
+  results.forEach(r => {
+    const t = getDocTimeMs(r), { score } = getResultScores(r);
+    if (r.studentId !== me.uid || have.has(r.id) || sharedTried.has(r.id) || !(score > 0)) return;
+    if (t && t < Date.now() - WEEK_MS) return;
+    sharedTried.add(r.id);
+    db.collection('game_scores').doc('exam_' + r.id).set({
+      mode: 'exam', resultId: r.id, examId: r.examId || '', examId: r.examId || '', studentId: me.uid, studentName: profile.name || 'Şagird', studentGrade: profile.grade || '',
+      score, percent: Number(r.percent) || 0, createdAt: r.createdAt || firebase.firestore.FieldValue.serverTimestamp()
+    }).catch(e => console.warn('Liderlər siyahısına yazılmadı:', e));
+  });
+}
+
+function sharedExamResults() {
+  const all = new Map();
+  gameScores.filter(g => g.mode === 'exam').forEach(g => all.set(g.resultId, g));
+  results.forEach(r => all.set(r.id, r));
+  return [...all.values()];
+}
+
+// ---------- Oyun: Xəritədə tap ----------
+let mapGame = null;
+const placeName = q => String(q.type === 'open' ? q.answer : (q.options || [])[q.correct] || '').split('|')[0].trim();
+const mapPool = () => exams.filter(forMe).flatMap(x => x.questions || []).filter(q => q.point && q.imagePath && placeName(q));
+
+// məsafə xəritənin eninə görə faizlə: düz nöqtə 100 xal, 20% və daha uzaq 0 xal
+function mapPoints(guess, target, ratio) {
+  return Math.max(0, Math.round(100 - Math.hypot(guess.x - target.x, (guess.y - target.y) * ratio) * 5));
+}
+
+function startMapGame() {
+  const list = shuffled(mapPool()).slice(0, 5);
+  if (!list.length) return toast('Hələ xəritə sualı yoxdur. Coğrafiya sınağına xəritə sualı əlavə olunmalıdır.', 'error');
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  mapGame = { list, pos: 0, score: 0 };
+  sheet('🗺 Xəritədə tap', '<div id="map-box" class="space-y-3"></div>');
+  renderMapRound();
+}
+
+async function renderMapRound() {
+  const game = mapGame, q = game.list[game.pos], box = $('map-box');
+  if (!box) return;
+  box.innerHTML = `
+    <div class="flex justify-between text-xs font-bold text-slate-500"><span>${game.pos + 1} / ${game.list.length}</span><span>Xal: ${game.score}</span></div>
+    <b class="block text-base">«${esc(placeName(q))}» haradadır? Xəritədə toxunun.</b>
+    <div style="position:relative;display:inline-block;max-width:100%">
+      <img id="map-img" alt="Xəritə" style="display:block;max-width:100%;cursor:crosshair"><div id="map-marks"></div>
+    </div>
+    <div id="map-feedback" class="space-y-2"></div>`;
+  const img = $('map-img');
+  let answered = false;
+  img.onclick = e => {
+    if (answered) return;
+    answered = true;
+    const r = img.getBoundingClientRect();
+    const guess = { x: (e.clientX - r.left) / r.width * 100, y: (e.clientY - r.top) / r.height * 100 };
+    const pts = mapPoints(guess, q.point, r.height / r.width);
+    game.score += pts;
+    $('map-marks').innerHTML = pointMarker(q.point) + pointMarker(guess).replace('#dc2626', '#2563eb');
+    $('map-feedback').innerHTML = `<p class="font-bold text-sm">${pts >= 75 ? '🎯 Əla!' : pts > 0 ? '👍 Yaxınsan!' : '❌ Uzaq oldu.'} +${pts} xal</p>
+      <p class="text-xs text-slate-500">Qırmızı: düzgün yer · Mavi: sənin seçimin</p>
+      <button type="button" class="btn green w-full" onclick="nextMapRound()">${game.pos + 1 < game.list.length ? 'Növbəti →' : 'Bitir ✓'}</button>`;
+  };
+  try { img.src = await signedUrl(q.imagePath); }
+  catch { $('map-feedback').innerHTML = '<p class="text-sm">Xəritə yüklənmədi.</p><button type="button" class="btn soft w-full" onclick="nextMapRound()">Keç →</button>'; }
+}
+
+function nextMapRound() {
+  if (++mapGame.pos < mapGame.list.length) return renderMapRound();
+  const { score, list } = mapGame;
+  recordGameScore('map', score);
+  $('map-box').innerHTML = `<div class="text-center space-y-3">
+    <div class="text-5xl font-black text-emerald-600">${score} / ${list.length * 100}</div>
+    <button type="button" class="btn green w-full" onclick="startMapGame()">Yenidən oyna ↻</button></div>`;
+}
+
+const _renderPanelBeforeMapGame = renderPanel;
+renderPanel = function(keepFocus = false) {
+  _renderPanelBeforeMapGame(keepFocus);
+  if (tab !== 'games' || !profile || $('map-game-card')) return;
+  $('dashboard-panel').querySelector('.grid.sm\\:grid-cols-2')?.insertAdjacentHTML('afterbegin', `
+    <article id="map-game-card" class="card flex flex-col justify-between">
+      <div>
+        <span class="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 text-[11px] font-bold">🌍 Coğrafiya</span>
+        <h3 class="font-extrabold text-lg mt-3">Xəritədə tap</h3>
+        <p class="text-sm text-slate-600 mt-1">Yerin adı çıxır, sən xəritədə toxunursan. Nə qədər yaxın, o qədər çox xal!</p>
+      </div>
+      <button type="button" onclick="startMapGame()" class="btn green w-full mt-4">Oyuna başla →</button>
+    </article>`);
+};
+</script>
+
+<script>
+// ---------- Sinif yarışı (son 7 gün) ----------
+// "9a", "9 A", "9-a" eyni sinif sayılır
+function className(grade) {
+  const m = String(grade || '').match(/^\s*(\d{1,2})\s*[-–.]?\s*([a-zəçğıöşü](?![a-zəçğıöşü]))?/i);
+  return m ? m[1] + (m[2] ? '-' + m[2].toLocaleUpperCase('az') : '') : '';
+}
+
+// Şagird xalı: hər sınağın ən yaxşı balı x10 + hər oyunun ən yaxşı xalı (təkrar işləməklə artırmaq olmur)
+function classRanking() {
+  const cutoff = Date.now() - WEEK_MS, best = new Map();
+  const add = (r, key, pts) => {
+    const cls = className(r.studentGrade), t = getDocTimeMs(r);
+    if (!cls || !r.studentId || (t && t < cutoff)) return;
+    const id = r.studentId + '|' + key, old = best.get(id);
+    if (!old || pts > old.pts) best.set(id, { cls, uid: r.studentId, pts });
+  };
+  sharedExamResults().forEach(r => add(r, 'exam:' + (r.examId || r.resultId || r.id), getResultScores(r).score * 10));
+  gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge').forEach(g => add(g, g.mode, Number(g.score) || 0));
+  const classes = {};
+  best.forEach(b => {
+    const c = classes[b.cls] ||= { name: b.cls, points: 0, students: new Set() };
+    c.points += b.pts; c.students.add(b.uid);
+  });
+  return Object.values(classes).sort((a, b) => b.points - a.points);
+}
+
+function classCard() {
+  const list = classRanking(), mine = className(profile.grade);
+  return `<div id="class-race-card" class="card mb-5">
+    <b class="block">🏫 Sinif yarışı</b>
+    <p class="text-xs text-slate-500 mb-2">Son 7 gün · sınaq və oyunlarda sinfinə xal qazandır</p>
+    ${list.slice(0, 5).map((c, i) => `<div class="flex justify-between items-center gap-2 rounded-xl border p-2.5 mb-1.5 ${c.name === mine ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}">
+      <span class="text-sm font-bold">${medalFor(i)} ${esc(c.name)} <span class="text-xs font-semibold text-slate-500">· ${c.students.size} şagird</span></span>
+      <b class="text-sm text-indigo-700">${Math.round(c.points)} xal</b></div>`).join('') || '<p class="text-sm text-slate-500">Hələ xal yoxdur.</p>'}
+  </div>`;
+}
+
+// ---------- Dosta çağırış ----------
+let challenge = null;
+
+function challengePool(subject = '') {
+  const pool = [];
+  exams.forEach(x => (x.questions || []).forEach((q, i) => {
+    if (q.type !== 'open' && !q.situ) pool.push({ key: `e:${x.id}:${i}`, q, subject: x.subject || 'Ümumi', own: forMe(x) });
+  }));
+  gameQuestions.forEach(q => { if (!String(q.id).startsWith('local_')) pool.push({ key: 'g:' + q.id, q, subject: q.subject || 'Ümumi', own: true }); });
+  return subject ? pool.filter(p => p.subject === subject) : pool;
+}
+
+function openChallengeMenu() {
+  if (profile.role !== 'student') return toast('Çağırış şagirdlər üçündür.', 'error');
+  const subjects = [...new Set(challengePool().filter(p => p.own).map(p => p.subject))];
+  const mine = [...new Set(gameScores.filter(g => g.mode === 'challenge' && g.studentId === me.uid).map(g => g.code))];
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet('🤝 Dosta çağırış', `
+    <p class="text-xs text-slate-600">10 sual cavabla, kodu dostuna göndər. O da öz telefonunda eyni sualları cavablayacaq. Kod 7 gün işləyir.</p>
+    <select id="ch-subject" class="input"><option value="">Bütün fənlər</option>${subjects.map(v => `<option>${esc(v)}</option>`).join('')}</select>
+    <button type="button" class="btn green w-full" onclick="newChallenge($('ch-subject').value)">Yeni çağırış yarat</button>
+    <b class="block text-sm pt-2">Dostundan kod gəlib?</b>
+    <input id="ch-code" class="input uppercase" maxlength="6" autocomplete="off" placeholder="6 simvollu kod">
+    <button type="button" class="btn dark w-full" onclick="joinChallenge($('ch-code').value)">Qoşul →</button>
+    ${mine.length ? '<b class="block text-sm pt-2">Mənim çağırışlarım</b>' + mine.slice(0, 5).map(c => `<button type="button" class="btn soft w-full" onclick="showChallengeBoard('${esc(c)}')">${esc(c)} — nəticələrə bax</button>`).join('') : ''}`);
+}
+
+function newChallenge(subject) {
+  const keys = shuffled(challengePool(subject).filter(p => p.own)).slice(0, 10).map(p => p.key);
+  if (!keys.length) return toast('Variantlı sual tapılmadı.', 'error');
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  playChallenge([...crypto.getRandomValues(new Uint8Array(6))].map(n => abc[n % 32]).join(''), keys);
+}
+
+async function challengeEntries(code) {
+  const snap = await db.collection('game_scores').where('code', '==', code).get();
+  return snap.docs.map(d => d.data());
+}
+
+async function joinChallenge(raw) {
+  const code = String(raw).trim().toUpperCase();
+  if (code.length !== 6) return toast('6 simvollu kodu yazın.', 'error');
+  try {
+    const entries = await challengeEntries(code);
+    if (!entries.length) return toast('Bu kod tapılmadı və ya vaxtı bitib.', 'error');
+    if (entries.some(e => e.studentId === me.uid)) return showChallengeBoard(code);
+    playChallenge(code, entries[0].keys || []);
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+function playChallenge(code, keys) {
+  const byKey = new Map(challengePool().map(p => [p.key, p]));
+  const list = keys.map(k => byKey.get(k)).filter(Boolean);
+  if (!list.length) return toast('Bu çağırışın sualları artıq yoxdur.', 'error');
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  challenge = { code, keys, list, pos: 0, right: 0, start: Date.now() };
+  sheet('🤝 Çağırış ' + code, '<div id="ch-box" class="space-y-2"></div>');
+  renderChallengeQ();
+}
+
+function renderChallengeQ() {
+  const box = $('ch-box'), { q, subject } = challenge.list[challenge.pos];
+  if (!box) return;
+  const order = shuffled(q.options.map((_, i) => i).filter(i => String(q.options[i] || '').trim()));
+  box.innerHTML = `<p class="text-xs font-bold text-slate-500">${challenge.pos + 1} / ${challenge.list.length} · ${esc(subject)}</p>
+    <b class="block">${esc(q.text)}</b>${questionImage(q)}
+    ${order.map((i, k) => `<button type="button" data-i="${i}" class="btn soft w-full ch-opt" onclick="answerChallenge(this)">${'ABCDE'[k]}) ${esc(q.options[i])}</button>`).join('')}`;
+  loadImages(box);
+}
+
+function answerChallenge(btn) {
+  const game = challenge, correct = Number(game.list[game.pos].q.correct);
+  const buttons = [...$('ch-box').querySelectorAll('.ch-opt')];
+  buttons.forEach(b => b.disabled = true);
+  if (Number(btn.dataset.i) === correct) game.right++; else btn.classList.replace('soft', 'danger');
+  buttons.find(b => Number(b.dataset.i) === correct)?.classList.replace('soft', 'green');
+  setTimeout(() => {
+    if (challenge !== game || !$('ch-box')) return;
+    if (++game.pos < game.list.length) renderChallengeQ(); else finishChallenge();
+  }, 700);
+}
+
+async function finishChallenge() {
+  const { code, keys, list, right, start } = challenge;
+  const item = {
+    mode: 'challenge', code, keys, right, total: list.length, seconds: Math.round((Date.now() - start) / 1000),
+    score: right * 10 + 1, // qayda 0-dan böyük xal tələb edir
+    studentId: me.uid, studentName: profile.name || 'Şagird', studentGrade: profile.grade || '',
+    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  $('ch-box').innerHTML = '<p class="text-sm">Nəticə saxlanılır...</p>';
+  try {
+    await db.collection('game_scores').doc(`ch_${code}_${me.uid}`).set(item);
+    showChallengeBoard(code);
+  } catch (e) {
+    if ($('ch-box')) $('ch-box').innerHTML = `<p class="text-sm">Nəticən ${right}/${list.length}, amma saxlanmadı.</p><button type="button" class="btn green w-full" onclick="finishChallenge()">Yenidən cəhd et</button>`;
+    toast(friendly(e), 'error');
+  }
+}
+
+async function showChallengeBoard(code) {
+  let entries;
+  try { entries = await challengeEntries(code); } catch (e) { return toast(friendly(e), 'error'); }
+  entries.sort((a, b) => b.right - a.right || a.seconds - b.seconds);
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet('🤝 Çağırış nəticələri', `
+    <div class="text-center"><div class="text-xs text-slate-500">Kod</div><div class="text-3xl font-black tracking-widest select-all">${esc(code)}</div></div>
+    ${entries.map((e, i) => `<div class="flex justify-between gap-2 text-sm border-b border-slate-100 py-2"><span>${medalFor(i)} ${esc(e.studentName)}${e.studentId === me.uid ? ' (sən)' : ''}</span><b>${Number(e.right)}/${Number(e.total)} · ${Number(e.seconds)} san</b></div>`).join('')}
+    <button type="button" class="btn green w-full" onclick="shareChallenge('${esc(code)}')">📤 Kodu dostuna göndər</button>
+    <button type="button" class="btn soft w-full" onclick="showChallengeBoard('${esc(code)}')">↻ Yenilə</button>`);
+}
+
+async function shareChallenge(code) {
+  const text = `EduSınaq çağırışı! Oyunlar → Dosta çağırış bölməsinə bu kodu yaz: ${code}`;
+  try {
+    if (navigator.share) return await navigator.share({ text });
+    await navigator.clipboard.writeText(text);
+    toast('Mətn kopyalandı.', 'success');
+  } catch (e) { if (e.name !== 'AbortError') toast('Kodu əl ilə göndərin: ' + code); }
+}
+
+const _renderPanelBeforeRace = renderPanel;
+renderPanel = function(keepFocus = false) {
+  _renderPanelBeforeRace(keepFocus);
+  if (tab !== 'games' || !profile) return;
+  const panel = $('dashboard-panel'), grid = panel.querySelector('.grid.sm\\:grid-cols-2');
+  if (!grid) return;
+  $('class-race-card')?.remove();
+  grid.insertAdjacentHTML('beforebegin', classCard());
+  if (profile.role === 'student' && !$('challenge-card')) grid.insertAdjacentHTML('afterbegin', `
+    <article id="challenge-card" class="card flex flex-col justify-between">
+      <div>
+        <span class="px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 text-[11px] font-bold">🤝 Öz telefonunda</span>
+        <h3 class="font-extrabold text-lg mt-3">Dosta çağırış</h3>
+        <p class="text-sm text-slate-600 mt-1">10 sual cavabla, kodu göndər, kim daha çox tapacaq?</p>
+      </div>
+      <button type="button" onclick="openChallengeMenu()" class="btn green w-full mt-4">Çağır →</button>
+    </article>`);
+};
+</script>
+
+<script>
+// ---------- Mövzudan sonra mini test ----------
+function mountQuizForm(id, quiz = []) {
+  const area = $(id);
+  if (!area) return;
+  area.form.querySelector('#lesson-file, #lesson-edit-file').closest('label').insertAdjacentHTML('beforebegin', `
+    <details class="rounded-2xl border border-slate-200 p-3" id="${id}-quiz">
+      <summary class="text-sm font-bold cursor-pointer">📝 Mini test (3 sual, istəyə bağlı)</summary>
+      ${[0, 1, 2].map(n => {
+        const q = quiz?.[n] || { options: [] };
+        return `<div class="quiz-q space-y-2 mt-3">
+          <input class="input quiz-text" placeholder="${n + 1}-ci sual" value="${esc(q.text || '')}">
+          ${[0, 1, 2, 3].map(k => `<input class="input quiz-opt" placeholder="${'ABCD'[k]} variantı${k > 1 ? ' (istəyə bağlı)' : ''}" value="${esc(q.options[k] || '')}">`).join('')}
+          <label class="text-xs font-bold">Düzgün cavab<select class="input quiz-correct">${[0, 1, 2, 3].map(k => `<option value="${k}" ${Number(q.correct) === k ? 'selected' : ''}>${'ABCD'[k]}</option>`).join('')}</select></label>
+        </div>`;
+      }).join('')}
+      <p class="text-xs text-slate-500 mt-2">Sual mətni, ən azı 2 variant və düzgün cavab dolu olmalıdır, yoxsa sual saxlanmır.</p>
+    </details>`);
+}
+
+function readQuiz(id) {
+  return [...document.querySelectorAll(`#${id}-quiz .quiz-q`)].map(box => {
+    const raw = [...box.querySelectorAll('.quiz-opt')].map(o => o.value.trim());
+    const answer = raw[Number(box.querySelector('.quiz-correct').value)];
+    const options = raw.filter(Boolean);
+    return { text: box.querySelector('.quiz-text').value.trim(), options, correct: answer ? options.indexOf(answer) : -1 };
+  }).filter(q => q.text && q.options.length >= 2 && q.correct >= 0);
+}
+
+function quizButton(l) {
+  if (!l.quiz?.length) return '';
+  const done = profile.role === 'student' && gameState().passed.includes(l.id);
+  return `<button type="button" class="btn green w-full mt-3" data-id="${esc(l.id)}" onclick="startQuiz(this.dataset.id)">${done ? '✅ Keçilib · Yenidən yoxla' : '📝 Mini test (' + l.quiz.length + ' sual)'}</button>`;
+}
+
+function startQuiz(id) {
+  const l = lessons.find(x => x.id === id);
+  if (!l?.quiz?.length) return;
+  sheet('📝 ' + esc(l.title), l.quiz.map((q, n) => `<fieldset class="space-y-1"><b class="text-sm block">${n + 1}. ${esc(q.text)}</b>
+    ${shuffled(q.options.map((_, k) => k)).map(k => `<label class="flex gap-2 rounded-xl border border-slate-200 p-3 text-sm"><input type="radio" name="quiz-${n}" value="${k}">${esc(q.options[k])}</label>`).join('')}
+    <div class="quiz-mark text-sm font-bold"></div></fieldset>`).join('') + '<button type="button" id="quiz-check" class="btn green w-full">Yoxla</button><div id="quiz-result" class="text-center font-extrabold"></div>');
+  const sheetEl = [...document.querySelectorAll('.sheet')].pop();
+  $('quiz-check').onclick = () => {
+    const picks = l.quiz.map((_, n) => sheetEl.querySelector(`input[name="quiz-${n}"]:checked`));
+    if (picks.some(p => !p)) return toast('Bütün sualları cavablayın.', 'error');
+    let right = 0;
+    l.quiz.forEach((q, n) => {
+      const ok = Number(picks[n].value) === q.correct;
+      right += ok;
+      sheetEl.querySelectorAll('.quiz-mark')[n].textContent = ok ? '✅ Düzgün' : '❌ Düzgün cavab: ' + q.options[q.correct];
+    });
+    const passed = right >= Math.ceil(l.quiz.length * 2 / 3);
+    $('quiz-result').textContent = `${right} / ${l.quiz.length} · ${passed ? '✅ Mövzu keçildi!' : 'İzahı bir də oxu və yenidən yoxla.'}`;
+    $('quiz-check').remove();
+    if (passed && profile.role === 'student') {
+      const g = gameState();
+      if (!g.passed.includes(id)) saveGame({ ...g, passed: [...g.passed, id] });
+      renderPanel(true);
+    }
+  };
+}
+
+// ---------- Ana ekranda seriya və nişanlar ----------
+const _renderPanelBeforeExtras = renderPanel;
+renderPanel = function(keepFocus = false) {
+  _renderPanelBeforeExtras(keepFocus);
+  if (!profile || profile.role !== 'student') return;
+  const panel = $('dashboard-panel');
+  if (tab === 'exams' && !$('home-progress')) {
+    panel.querySelector('.grid.grid-cols-3')?.insertAdjacentHTML('afterend', `
+      <div id="home-progress" class="mb-5">${gameCard()}
+        <div class="card"><b class="block text-sm mb-2">🎖 Nişanlarım · ✅ ${gameState().passed.length} mövzu keçilib</b>${badges(myResults())}</div>
+      </div>`);
+  }
 };
 </script>
 
