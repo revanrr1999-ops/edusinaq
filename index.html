@@ -2409,19 +2409,56 @@ function addBulk() {
 }
 </script>
 <script>
-// Proqram haqqında
-function openAbout() {
+// Proqram haqqında (müəllif məlumatını yalnız admin dəyişir: about/info sənədi)
+const ABOUT_DEFAULT = { name: 'Rəvan Rzazadə', email: 'revanrr1999@gmail.com', phone: '051-252-62-60', info: 'EduSınaq müəllim və şagirdlər üçün dərs və sınaq platformasıdır.', photo: '' };
+let aboutData = { ...ABOUT_DEFAULT }, aboutPhoto = '';
+async function openAbout() {
+  try {
+    const d = await db.collection('about').doc('info').get();
+    if (d.exists) aboutData = { ...ABOUT_DEFAULT, ...d.data() };
+  } catch (e) { console.warn(e); }
+  const v = aboutData, link = 'class="font-bold text-blue-600 select-all"';
+  aboutPhoto = v.photo;
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
   sheet('Proqram haqqında', `
-    <p class="text-sm"><b>EduSınaq</b> müəllim və şagirdlər üçün dərs və sınaq platformasıdır.</p>
-    <ul class="list-disc pl-5 text-sm space-y-1">
-      <li>Fənlər üzrə dərs materialları</li>
-      <li>Vaxt ölçən sınaqlar və cavabların təhlili</li>
-      <li>Müəllimlər üçün sual hazırlama və statistika</li>
-    </ul>
-    <p class="text-sm">Müəllif: <b>Rəvan Rzazadə</b></p>
-    <p class="text-sm">Əlaqə: <a href="mailto:revanrr1999@gmail.com" class="font-bold text-blue-600 select-all">revanrr1999@gmail.com</a></p>
-    <p class="text-sm">Telefon: <a href="tel:+994512526260" class="font-bold text-blue-600 select-all">051-252-62-60</a></p>
-    <p class="text-xs text-slate-500">Versiya 1.0</p>`);
+    ${v.photo.startsWith('data:image/') ? `<img src="${esc(v.photo)}" alt="" style="width:110px;height:110px;object-fit:cover;border-radius:50%;margin:0 auto">` : ''}
+    <p class="text-sm" style="white-space:pre-line">${esc(v.info)}</p>
+    <p class="text-sm">Müəllif: <b>${esc(v.name)}</b></p>
+    <p class="text-sm">Əlaqə: <a href="mailto:${esc(v.email)}" ${link}>${esc(v.email)}</a></p>
+    <p class="text-sm">Telefon: <a href="tel:${esc(v.phone.replace(/[^+\d]/g, ''))}" ${link}>${esc(v.phone)}</a></p>
+    <p class="text-xs text-slate-500">Versiya 1.0</p>
+    ${isAdmin ? `<details><summary class="font-bold text-sm">✏️ Redaktə et</summary><div class="space-y-2 mt-2">
+      <label class="block text-xs font-bold">Şəkil<input type="file" accept="image/*" class="input" onchange="pickAboutPhoto(this)"></label>
+      <input id="about-name" class="input" maxlength="60" placeholder="Ad, soyad" value="${esc(v.name)}">
+      <input id="about-email" class="input" maxlength="80" type="email" placeholder="E-poçt" value="${esc(v.email)}">
+      <input id="about-phone" class="input" maxlength="30" placeholder="Telefon" value="${esc(v.phone)}">
+      <textarea id="about-info" class="input" rows="4" maxlength="1000" placeholder="Məlumat">${esc(v.info)}</textarea>
+      <button type="button" class="btn green w-full" onclick="saveAbout()">Yadda saxla</button></div></details>` : ''}`);
+}
+function pickAboutPhoto(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    // şəkil 400 px-ə kiçildilir ki, bazaya sığsın
+    const k = Math.min(1, 400 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    aboutPhoto = c.toDataURL('image/jpeg', 0.8);
+    URL.revokeObjectURL(img.src);
+    toast('Şəkil seçildi. "Yadda saxla" düyməsini basın.', 'success');
+  };
+  img.onerror = () => toast('Şəkil açılmadı.', 'error');
+  img.src = URL.createObjectURL(file);
+}
+async function saveAbout() {
+  if (!isAdmin) return;
+  const val = id => $('about-' + id).value.trim();
+  try {
+    await db.collection('about').doc('info').set({ name: val('name'), email: val('email'), phone: val('phone'), info: val('info'), photo: aboutPhoto });
+    toast('Yadda saxlanıldı', 'success');
+    openAbout();
+  } catch (e) { toast(friendly(e), 'error'); }
 }
 document.querySelector('#dashboard-wrapper header > div').lastElementChild
   .insertAdjacentHTML('afterbegin', '<button type="button" class="btn soft" onclick="openAbout()" aria-label="Proqram haqqında">ℹ️</button>');
