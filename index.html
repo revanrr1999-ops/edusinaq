@@ -800,6 +800,7 @@ async function resetPassword() {
 
 async function logout() {
   if (examTimer) clearInterval(examTimer);
+  beat(false);
   await auth.signOut();
 }
 
@@ -925,6 +926,7 @@ function openDashboard() {
   $('dashboard-wrapper').classList.remove('hidden');
   $('header-user-name').innerHTML = esc(profile.name || me.email) + (isAdmin ? VERIFIED : '');
   markAdmin();
+  startPresence();
   $('header-user-meta').textContent = profile.grade || me.email;
   $('header-role-label').textContent = profile.role === 'teacher' ? 'Müəllim paneli' : 'Şagird paneli';
   tab = 'exams';
@@ -6946,6 +6948,47 @@ async function loadSeed(btn) {
   } catch (e) { toast(friendly(e), 'error'); }
   btn.disabled = false;
 }
+</script>
+<script>
+// ---------- Onlayn istifadəçilər: hər cihaz dəqiqədə bir "buradayam" yazır, sayı yalnız admin görür ----------
+let presenceTimer = null, statTimer = null, statUnsubs = [], statUsers = null, statSeen = [];
+function beat(online = true) {
+  if (!auth.currentUser) return Promise.resolve();
+  return db.collection('presence').doc(auth.currentUser.uid)
+    .set({ online, at: firebase.firestore.FieldValue.serverTimestamp() }).catch(e => console.warn(e));
+}
+function showStatsCard() {
+  const el = $('admin-stats');
+  if (!el) return;
+  const now = Date.now();
+  const online = statSeen.filter(d => d.online && now - d.at < 150000).length;
+  el.innerHTML = [['👥 Ümumi istifadəçi', statUsers ?? '…', '#1d4ed8'], ['🟢 Hazırda onlayn', online, '#15803d']]
+    .map(([label, n, color]) => `<div class="card text-center"><div class="text-xs font-bold text-slate-500">${label}</div><div class="text-2xl font-black" style="color:${color}">${n}</div></div>`).join('');
+}
+function stopPresence() {
+  clearInterval(presenceTimer); clearInterval(statTimer);
+  statUnsubs.forEach(fn => fn()); statUnsubs = []; statUsers = null; statSeen = [];
+  $('admin-stats')?.remove();
+}
+function startPresence() {
+  stopPresence();
+  if (!document.hidden) beat();
+  presenceTimer = setInterval(() => { if (!document.hidden) beat(); }, 60000);
+  if (!isAdmin) return;
+  $('dashboard-panel').insertAdjacentHTML('beforebegin', '<div id="admin-stats" class="grid grid-cols-2 gap-2 mb-3"></div>');
+  const fail = e => console.warn(e);
+  statUnsubs = [
+    db.collection('profiles').onSnapshot(s => { statUsers = s.size; showStatsCard(); }, fail),
+    db.collection('presence').onSnapshot(s => {
+      statSeen = s.docs.map(d => { const v = d.data({ serverTimestamps: 'estimate' }); return { online: v.online, at: v.at?.toMillis() || 0 }; });
+      showStatsCard();
+    }, fail)
+  ];
+  statTimer = setInterval(showStatsCard, 10000);
+  showStatsCard();
+}
+document.addEventListener('visibilitychange', () => { if (me) beat(!document.hidden); });
+auth.onAuthStateChanged(user => { if (!user) stopPresence(); });
 </script>
 </body>
 </html>
