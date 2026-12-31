@@ -289,6 +289,7 @@ firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth(), db = firebase.firestore();
 
 let me = null, profile = null;
+const KONSPEKTLER = [{"id": "konspekt1", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Coğrafiya elminin inkişafı", "content": "• Əl-Biruni Şərqdə ilk qlobusu hazırlayıb.\n• Vasko da Qama (1498) Hindistana dəniz yolunu açıb.\n• Magellanın ekspedisiyası (1519–1522) ilk dünya səyahətidir; onu Elkano başa çatdırıb. Yerin kürə formasında olduğu sübut edilib.\n• Merkator atlas hazırlayıb.\n• Cənub qütbünə ilk olaraq Amundsen (1911), sonra Skott (1912) çatıb.\n• Dokuçayev torpaq coğrafiyasının əsasını qoyub."}, {"id": "konspekt2", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Coğrafiyanın sahələri və metodları", "content": "• İki əsas qol: fiziki (təbiət) və iqtisadi (əhali, təsərrüfat) coğrafiya.\n• Vəzifələri: təsvir, izah, proqnoz, layihələşdirmə, idarəetmə.\n• Ənənəvi metodlar: müqayisə, kartoqrafik, tarixi, çöl tədqiqatı.\n• Müasir metodlar: riyazi-statistik, CİS, modelləşdirmə, proqnozlaşdırma, aerokosmik."}, {"id": "konspekt3", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Miqyas, plan və qlobus", "content": "• Miqyas növləri: ədədi, izahlı (adlı), xətti. Məxrəc böyüdükcə miqyas kiçilir.\n• Həqiqi məsafə = xəritədəki məsafə × miqyas. Məsələn, 1:200 000 xəritədə 5 sm = 10 km.\n• Həqiqi sahə = xəritədəki sahə × miqyasın kvadratı.\n• Planda Yerin əyriliyi nəzərə alınmır, meridian və paralel çəkilmir.\n• Qlobus Yerin kiçildilmiş, təhrifsiz modelidir.\n• Şərti işarələr: sahəvi, xətti, miqyassız."}, {"id": "konspekt4", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Azimut, horizontallar, koordinatlar", "content": "• Azimut şimaldan saat əqrəbi istiqamətində ölçülür. Geri azimut: 180°-dən kiçikdirsə +180°, böyükdürsə −180°.\n• Horizontal eyni mütləq hündürlüklü nöqtələri birləşdirir. Sıx horizontallar dik yamacı göstərir.\n• Berqştrix yamacın enmə istiqamətini göstərir.\n• Coğrafi enlik 0–90°, uzunluq 0–180°.\n• 1° meridian qövsü təxminən 111 km-dir."}, {"id": "konspekt5", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Proyeksiyalar, təsvir üsulları, xəritə növləri", "content": "• Təhriflər: sahə, forma, uzunluq, bucaq.\n• Proyeksiyalar: silindrik (dünya, ekvatorboyu), konus (mülayim enliklər), azimutal (qütblər), çoxüzlü (topoqrafik xəritələr).\n• Təsvir üsulları: keyfiyyət fonu, hərəkət xətləri, izoxətlər, işarələr, areal, nöqtələr, kartoqram.\n• Generalizasiya: obyektlərin seçilib ümumiləşdirilməsi.\n• Xəritələr əhatəsinə, məzmununa və miqyasına görə təsnif edilir."}];
 let lessons = [], exams = [], results = [];
 let tab = 'exams', searchQuery = '';
 let questions = [], examAnswers = {}, examPos = 0, examSeconds = 0, examTimer = null, examDoc = null, examSubmitting = false;
@@ -890,7 +891,7 @@ function startListeners() {
   if (typeof startGameQListener === 'function') startGameQListener();
   if (typeof startGameScoreListener === 'function') startGameScoreListener();
   const redraw = () => { if ($('exam-screen').classList.contains('hidden')) renderPanel(); };
-  lessonListener = listenContent('lessons', list => { lessons = list; redraw(); });
+  lessonListener = listenContent('lessons', list => { lessons = list.concat(KONSPEKTLER.filter(k => !list.some(l => l.id === k.id))); redraw(); });
   examListener = listenContent('exams', list => { exams = list; redraw(); });
 
   // Şagird yalnız öz UID-si ilə əlaqəli nəticələri alır; müəllim bütün nəticələri görə bilər.
@@ -1027,7 +1028,7 @@ function renderPanel(keepFocus = false) {
 
   if (tab === 'lessons') {
     const filtered = lessons.filter(l =>
-      forMe(l) && (!subjectFilter || l.subject === subjectFilter) && (!searchQuery ||
+      (l.builtin || forMe(l)) && (!subjectFilter || l.subject === subjectFilter) && (!searchQuery ||
       (l.title || '').toLowerCase().includes(searchQuery) ||
       (l.grade || '').toLowerCase().includes(searchQuery) ||
       (l.content || '').toLowerCase().includes(searchQuery))
@@ -1401,7 +1402,9 @@ async function saveLessonEdit(e, id) {
   if (btn) btn.disabled = true;
   try {
     if (file) data.filePath = uploaded = await uploadFile('lessons', file);
-    await db.collection('lessons').doc(id).update(data);
+    if (lessons.find(v => v.id === id)?.builtin) {
+      await db.collection('lessons').doc(id).set({ ...data, teacherId: me.uid, teacherName: profile.name, approved: isAdmin, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+    } else await db.collection('lessons').doc(id).update(data);
     if (uploaded && old) removeFiles([old]);
     isAdmin ? toast('Dərs yeniləndi', 'success') : reviewSent();
     renderPanel();
@@ -1682,6 +1685,7 @@ async function addExam(e) {
 }
 
 async function deleteDoc(col, id) {
+  if (col === 'lessons' && KONSPEKTLER.some(k => k.id === id) && lessons.find(l => l.id === id)?.builtin) return toast('Bu hazır konspekt faylın içindədir, buradan silinmir.', 'error');
   if (!await askConfirm('Silmək istədiyinizə əminsiniz?', { title: 'Silinsin?', okText: 'Sil', danger: true })) return;
   const item = (col === 'lessons' ? lessons : exams).find(v => v.id === id);
   const files = col === 'lessons' ? [item?.filePath] : (item?.questions || []).map(q => q.imagePath);
