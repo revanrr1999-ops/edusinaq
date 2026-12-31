@@ -315,6 +315,10 @@ function getExamMaxScore(exam) {
   return roundPts((exam?.questions || []).reduce((sum, q) => sum + qPoints(q), 0));
 }
 
+// Reytinq balı: hər səhv qapalı sual öz balının 1/4-ni aparır, boş və açıq suallar aparmır, 0-dan aşağı düşmür
+const wrongCost = (q, a, pts) => q.type !== 'open' && a !== undefined && !isRight(q, a) ? pts / 4 : 0;
+const rankPoints = r => r.rank !== undefined ? Number(r.rank) : getResultScores(r).score;
+
 function getResultScores(r) {
   const maxScore = r.maxScore !== undefined ? roundPts(r.maxScore) : (Number(r.total) || 0);
   const score = r.score !== undefined ? roundPts(r.score) : (Number(r.correct) || 0);
@@ -1958,10 +1962,12 @@ async function submitExam() {
   let correct = 0;
   let score = 0;
   let maxScore = 0;
+  let lost = 0;
 
   questions.forEach((q, i) => {
     const pts = qPoints(q);
     maxScore += pts;
+    lost += wrongCost(q, examAnswers[i], pts);
     if (isRight(q, examAnswers[i])) {
       correct++;
       score += pts;
@@ -1970,6 +1976,7 @@ async function submitExam() {
 
   score = roundPts(score);
   maxScore = roundPts(maxScore);
+  const rank = roundPts(Math.max(0, score - lost));
   const total = questions.length;
   const percent = maxScore ? Math.round((score / maxScore) * 100) : 0;
   let savedId = null;
@@ -1985,6 +1992,7 @@ async function submitExam() {
       total,
       score,
       maxScore,
+      rank,
       percent,
       answers: originalAnswers(),
       dateText: new Date().toLocaleString('az-AZ'),
@@ -2026,6 +2034,7 @@ function showExamResult(correct, total, percent, score, maxScore, resultId = nul
           <div class="rounded-2xl bg-amber-50 p-3"><div class="text-amber-600 text-lg">★</div><b class="text-lg">${score}/${maxScore}</b><p class="text-[11px] text-slate-500">Bal</p></div>
           <div class="rounded-2xl bg-blue-50 p-3"><div class="text-blue-600 text-lg">▥</div><b class="text-lg">${percent}%</b><p class="text-[11px] text-slate-500">Nəticə</p></div>
         </div>
+        <p class="text-xs text-slate-500 mt-3">Səhv qapalı cavablar reytinq balını azaldır, sınaq nəticən dəyişmir.</p>
         <div class="rounded-2xl bg-green-50 border border-green-100 text-green-800 p-4 mt-5 font-semibold text-sm">${esc(msg)}</div>
         <div class="space-y-2 mt-5">
           ${resultId ? `<button onclick="$('exam-result-modal').remove();reviewResult('${resultId}')" class="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 text-sm">Cavabları nəzərdən keçir</button>` : ''}
@@ -2821,13 +2830,13 @@ function cardData() {
   const { ex, closed, open } = cardParts(), answers = {};
   document.querySelectorAll('.card-choice').forEach((el,n) => { if (el.value !== '') answers[closed[n].i] = Number(el.value); });
   document.querySelectorAll('.card-open').forEach((el,n) => answers[open[n].i] = el.checked ? String(open[n].q.answer).split('|')[0].trim() : '—');
-  let correct = 0, score = 0, maxScore = 0;
+  let correct = 0, score = 0, maxScore = 0, lost = 0;
   (ex.questions || []).forEach((q,i) => {
     const type = q.type !== 'open' ? 'choice' : q.situ ? 'situation' : 'open';
     const typed = Number(document.getElementById('card-pts-' + type).value);
-    const p = typed > 0 ? typed : qPoints(q); maxScore += p; if (isRight(q, answers[i])) { correct++; score += p; } });
+    const p = typed > 0 ? typed : qPoints(q); maxScore += p; lost += wrongCost(q, answers[i], p); if (isRight(q, answers[i])) { correct++; score += p; } });
   score = roundPts(score); maxScore = roundPts(maxScore);
-  return { examId: ex.id, examTitle: ex.title, correct, total: (ex.questions || []).length, score, maxScore, percent: maxScore ? Math.round(score/maxScore*100) : 0, answers };
+  return { examId: ex.id, examTitle: ex.title, correct, total: (ex.questions || []).length, score, maxScore, rank: roundPts(Math.max(0, score - lost)), percent: maxScore ? Math.round(score/maxScore*100) : 0, answers };
 }
 function cardScore() {
   const r = cardData();
@@ -3683,10 +3692,14 @@ function getDocTimeMs(d) {
 function weeklyExamLeaders(limit = 10) {
   const cutoff = weekStart();
   const byStudent = {};
+  const best = new Map(); // şagird + sınaq -> ən yaxşı cəhd
   sharedExamResults().forEach(r => {
     const t = getDocTimeMs(r);
-    if (t && t < cutoff) return;
-    if (!r.studentId) return;
+    if ((t && t < cutoff) || !r.studentId) return;
+    const key = r.studentId + '|' + (r.examId || r.resultId || r.id), old = best.get(key);
+    if (!old || rankPoints(r) > rankPoints(old)) best.set(key, r);
+  });
+  best.forEach(r => {
     if (!byStudent[r.studentId]) {
       byStudent[r.studentId] = {
         studentId: r.studentId,
@@ -3698,7 +3711,7 @@ function weeklyExamLeaders(limit = 10) {
         bestPercent: 0
       };
     }
-    const { score } = getResultScores(r);
+    const score = rankPoints(r);
     const pct = Number(r.percent) || 0;
     byStudent[r.studentId].totalScore = roundPts(byStudent[r.studentId].totalScore + score);
     byStudent[r.studentId].count += 1;
@@ -5633,7 +5646,7 @@ function syncExamScores() {
     sharedTried.add(r.id);
     db.collection('game_scores').doc('exam_' + r.id).set({
       mode: 'exam', resultId: r.id, examId: r.examId || '', examId: r.examId || '', studentId: me.uid, studentName: profile.name || 'Şagird', studentGrade: profile.grade || '',
-      score, percent: Number(r.percent) || 0, createdAt: r.createdAt || firebase.firestore.FieldValue.serverTimestamp()
+      score, rank: rankPoints(r), percent: Number(r.percent) || 0, createdAt: r.createdAt || firebase.firestore.FieldValue.serverTimestamp()
     }).catch(e => console.warn('Liderlər siyahısına yazılmadı:', e));
   });
 }
@@ -5734,7 +5747,7 @@ function classRanking() {
     const id = r.studentId + '|' + key, old = best.get(id);
     if (!old || pts > old.pts) best.set(id, { cls, uid: r.studentId, pts });
   };
-  sharedExamResults().forEach(r => add(r, 'exam:' + (r.examId || r.resultId || r.id), getResultScores(r).score * 10));
+  sharedExamResults().forEach(r => add(r, 'exam:' + (r.examId || r.resultId || r.id), rankPoints(r) * 10));
   gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge').forEach(g => add(g, g.mode, Number(g.score) || 0));
   const classes = {};
   best.forEach(b => {
