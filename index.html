@@ -110,7 +110,12 @@ tailwind.config = {
 <div id="toast-container" class="fixed top-4 right-4 z-[120] max-w-xs w-full pointer-events-none flex flex-col gap-2"></div>
 
 <!-- Giriş / Qeydiyyat Ekranı -->
-<section id="auth-screen" class="flex-1 flex items-center justify-center p-4">
+<div id="splash" class="fixed inset-0 z-[110] flex flex-col items-center justify-center gap-3 bg-slate-100">
+  <div style="width:84px;height:84px;border-radius:22px;background:#3448c5" class="flex items-center justify-center text-white font-black text-3xl">ES</div>
+  <div class="font-black text-xl">EduSınaq</div>
+</div>
+
+<section id="auth-screen" class="hidden flex-1 flex items-center justify-center p-4">
   <div class="w-full max-w-md bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden fade-in">
     <div class="p-6 pb-4 text-center">
       <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white font-black text-2xl mb-3 shadow-md relative overflow-hidden">
@@ -805,10 +810,22 @@ auth.onAuthStateChanged(async user => {
     $('dashboard-wrapper').classList.add('hidden');
     $('exam-screen').classList.add('hidden');
     $('auth-screen').classList.remove('hidden');
+    $('splash').classList.add('hidden');
+    try { localStorage.removeItem('session'); } catch {}
     return;
   }
   me = user;
+  // yadda saxlanmış profil varsa, əsas səhifə dərhal açılır
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem('session')); } catch {}
+  if (cached?.uid !== user.uid || pendingRegistration) cached = null;
+  const enter = () => {
+    openDashboard();
+    startListeners();
+    $('splash').classList.add('hidden');
+  };
   try {
+    if (cached) { profile = cached.profile; isAdmin = cached.isAdmin; enter(); }
     if (pendingRegistration) await pendingRegistration;
     if (auth.currentUser?.uid !== user.uid) return;
     const p = await db.collection('profiles').doc(user.uid).get();
@@ -819,12 +836,15 @@ auth.onAuthStateChanged(async user => {
     }
     profile = p.data();
     isAdmin = profile.role === 'teacher' && (await db.collection('admins').doc(user.uid).get().then(d => d.exists).catch(() => false));
-    openDashboard();
-    startListeners();
+    try { localStorage.setItem('session', JSON.stringify({ uid: user.uid, profile, isAdmin })); } catch {}
+    if (!cached) enter();
+    else if (cached.isAdmin !== isAdmin || cached.profile.role !== profile.role) location.reload();
     if (pushSupported() && Notification.permission === 'granted') registerPush().catch(e => console.warn(e));
     if (profile.role === 'teacher' && !isAdmin && !profile.subject) askSubject();
   } catch (e) {
     toast(friendly(e), 'error');
+    if (!cached) $('auth-screen').classList.remove('hidden');
+    $('splash').classList.add('hidden');
   }
 });
 
