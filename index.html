@@ -157,7 +157,7 @@ tailwind.config = {
       </div>
       <div>
         <label class="block text-xs font-bold mb-1">Sinif / Vəzifə</label>
-        <input id="reg-grade" required placeholder="9-A / Müəllim" class="input">
+        <input id="reg-grade" required placeholder="9-A / Abituriyent / MİQ / Sertifikasiya" class="input">
       </div>
       <div>
         <label class="block text-xs font-bold mb-1">E-poçt</label>
@@ -2219,7 +2219,7 @@ function originalAnswers() {
 const attemptsUsed = id => results.filter(r => r.studentId === me.uid && r.examId === id).length;
 function gradeOptions(current) {
   const suffix = ['ci','ci','cü','cü','ci','cı','ci','ci','cu','cu','ci'];
-  const list = ['Ümumi', ...suffix.map((x, i) => `${i + 1}-${x} sinif`)];
+  const list = ['Ümumi', ...suffix.map((x, i) => `${i + 1}-${x} sinif`), 'Abituriyent', 'MİQ', 'Sertifikasiya'];
   const value = current || 'Ümumi';
   if (!list.includes(value)) list.push(value); // köhnə yazılmış sinif itməsin
   return list.map(g => `<option value="${esc(g)}"${g === value ? ' selected' : ''}>${esc(g)}</option>`).join('');
