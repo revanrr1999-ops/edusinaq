@@ -2239,6 +2239,7 @@ function openCabinet() {
     <input id="cab-${k}" class="input" value="${esc(profile[k] || '')}"></label>`).join('');
   sheet('👤 Şəxsi kabinet', `<p class="text-sm text-slate-500">${esc(me.email)}</p>${top}${fields}
     <button type="button" class="btn soft" onclick="saveCabinet(this)">Yadda saxla</button>
+    ${isAdmin ? '<button type="button" class="btn green" onclick="loadSeed(this)">📦 Hazır dərs və sınaqları əlavə et</button>' : ''}
     <button type="button" class="btn soft" onclick="toggleSounds(this)">${soundsOn() ? '🔊 Toxunuş səsləri: açıq' : '🔇 Toxunuş səsləri: bağlı'}</button>
     <button type="button" class="btn soft" onclick="changePassword()">🔑 Şifrəni dəyiş</button>
     <button type="button" class="btn soft" onclick="this.closest('.sheet').remove(); openAbout()">ℹ️ Proqram haqqında</button>
@@ -6836,6 +6837,115 @@ renderDimPanel = function () {
     <div class="grid grid-cols-2 gap-2">${azGame.options.map((v, i) => `<button type="button" class="btn soft" ${done ? 'disabled' : ''} style="${done && v === target ? 'background:#bbf7d0' : done && v === azGame.picked ? 'background:#fecaca' : ''}" onclick="azPick(${i})">${esc(v.name)}</button>`).join('')}</div>
     ${done ? `<button type="button" class="btn green w-full" onclick="azNext()">${azGame.i + 1 < azGame.n ? 'Növbəti' : 'Nəticəyə bax'}</button>` : ''}`);
 };
+</script>
+<script>
+// ---------- Hazır dərs və sınaqlar (coğrafiyasız). Sualda birinci variant düzgün cavabdır ----------
+const SEED = [
+['Azərbaycan dili', 'Nitq hissələri', 'Əsas nitq hissələri: isim, sifət, say, əvəzlik, fel və zərf. İsim əşyanın adını, sifət əlamətini, say miqdarını və sırasını, fel isə hərəkəti bildirir.',
+ 'Hansı söz isimdir?;kitab;gözəl;beş;oxudu', 'Hansı söz sifətdir?;qırmızı;masa;getdi;on', 'Hansı söz feldir?;yazır;dəftər;uzun;mən', 'Hansı söz əvəzlikdir?;biz;ev;tez;üç', '"Dördüncü" hansı nitq hissəsidir?;say;isim;sifət;zərf'],
+['Riyaziyyat', 'Faiz', 'Faiz ədədin yüzdə bir hissəsidir. Ədədin p faizini tapmaq üçün ədəd p-yə vurulur və 100-ə bölünür.',
+ '200-ün 15%-i neçədir?;30;15;20;35', '80-in 25%-i neçədir?;20;25;16;40', 'Hansı ədədin 10%-i 7-dir?;70;17;700;0,7', '1/2 neçə faizdir?;50%;20%;12%;5%', '100 manatlıq mal 20% ucuzlaşdı. Yeni qiymət?;80 manat;120 manat;20 manat;98 manat'],
+['İngilis dili', 'Present Simple', 'Present Simple adət və daimi faktlar üçün işlənir. He, she, it ilə felə -s və ya -es artırılır.',
+ 'She ___ to school every day.;goes;go;going;gone', 'They ___ football.;play;plays;playing;is play', '___ he like tea?;Does;Do;Is;Are', 'I ___ not know.;do;does;am;is', 'The sun ___ in the east.;rises;rise;rising;risen'],
+['Azərbaycan tarixi', 'Azərbaycan Xalq Cümhuriyyəti', 'Azərbaycan Xalq Cümhuriyyəti 1918-ci il mayın 28-də elan edildi və 1920-ci il aprelin 28-dək yaşadı.',
+ 'AXC nə vaxt elan edildi?;28 may 1918;18 oktyabr 1991;28 aprel 1920;20 yanvar 1990', 'AXC-nin ilk paytaxtı hansı şəhər idi?;Gəncə;Bakı;Şuşa;Naxçıvan', 'Milli Şuranın sədri kim idi?;Məmməd Əmin Rəsulzadə;Nəriman Nərimanov;Üzeyir Hacıbəyli;Mirzə Cəlil', 'Dövlət müstəqilliyi haqqında Konstitusiya Aktı hansı ildə qəbul edildi?;1991;1918;1993;1995', 'Səfəvi dövlətinin banisi kimdir?;Şah İsmayıl Xətai;Nadir şah;Uzun Həsən;Babək'],
+['Ümumi tarix', 'Dünya tarixinin mühüm hadisələri', 'Qərbi Roma imperiyası 476-cı ildə süqut etdi. Kolumb 1492-ci ildə Amerikaya çatdı. Böyük Fransa inqilabı 1789-cu ildə başladı.',
+ 'Qərbi Roma imperiyası nə vaxt süqut etdi?;476;1453;395;800', 'Kolumb Amerikaya hansı ildə çatdı?;1492;1519;1453;1600', 'Fransa inqilabı hansı ildə başladı?;1789;1848;1917;1688', 'İkinci Dünya müharibəsi hansı illərdə olub?;1939–1945;1914–1918;1941–1950;1929–1933', 'İstanbul (Konstantinopol) nə vaxt fəth edildi?;1453;1492;1071;1299'],
+['Fizika', 'Qüvvə və hərəkət', 'Sürət yolun zamana nisbətidir: v = s/t. Nyutonun ikinci qanunu: F = m·a.',
+ 'Qüvvənin vahidi nədir?;Nyuton;Coul;Vatt;Paskal', '100 m yolu 20 s-yə gedən cismin sürəti?;5 m/s;2000 m/s;0,2 m/s;80 m/s', 'm = 2 kq, a = 3 m/s². Qüvvə neçədir?;6 N;5 N;1,5 N;9 N', 'Enerjinin vahidi nədir?;Coul;Nyuton;Amper;Hers', 'Cərəyan şiddətinin vahidi?;Amper;Volt;Om;Vatt'],
+['Kimya', 'Maddə və elementlər', 'Hər elementin öz işarəsi var. Suyun formulu H₂O-dur. Turşu mühitində pH 7-dən kiçik olur.',
+ 'Suyun formulu hansıdır?;H₂O;CO₂;O₂;NaCl', 'Dəmirin kimyəvi işarəsi?;Fe;D;F;Ir', 'Xörək duzunun formulu?;NaCl;KOH;HCl;CaO', 'Neytral mühitin pH-ı?;7;0;1;14', 'Havada ən çox hansı qaz var?;Azot;Oksigen;Karbon qazı;Hidrogen'],
+['Biologiya', 'Hüceyrə və orqanizm', 'Hüceyrə canlıların quruluş vahididir. Bitkilər fotosintez zamanı karbon qazı udur və oksigen ayırır.',
+ 'Canlıların quruluş vahidi nədir?;Hüceyrə;Toxuma;Orqan;Atom', 'Fotosintez hansı orqanoiddə gedir?;Xloroplast;Mitoxondri;Nüvə;Ribosom', 'Fotosintezdə hansı qaz ayrılır?;Oksigen;Azot;Karbon qazı;Metan', 'İrsi məlumat əsasən harada saxlanılır?;Nüvədə;Qılafda;Vakuolda;Sitoplazmada', 'Qanı bədəndə hansı orqan vurur?;Ürək;Ağciyər;Qaraciyər;Böyrək'],
+['İnformatika', 'Kompüterin əsasları', 'Prosessor əməliyyatları yerinə yetirir. 1 bayt 8 bitdir. Operativ yaddaş enerji kəsiləndə silinir.',
+ '1 bayt neçə bitdir?;8;2;10;1024', '1 KB neçə baytdır?;1024;100;8;512', 'Hansı giriş qurğusudur?;Klaviatura;Monitor;Printer;Dinamik', 'Enerji kəsiləndə hansı yaddaş silinir?;Operativ yaddaş;SSD;Sərt disk;Fleş kart', 'İkilik say sistemində 101 neçədir?;5;3;101;6'],
+['MİQ', 'Pedaqogikanın əsasları', 'Təlimin məqsədi şagirdin bilik, bacarıq və dəyərlər qazanmasıdır. Formativ qiymətləndirmə öyrənmə prosesini izləyir.',
+ 'Formativ qiymətləndirmənin əsas məqsədi?;Öyrənməni izləyib dəstəkləmək;Yekun qiymət yazmaq;Sinifdən sinfə keçirmək;Şagirdləri sıralamaq', 'Blum taksonomiyasında ilk səviyyə?;Bilik (xatırlama);Analiz;Qiymətləndirmə;Sintez', 'İnklüziv təhsil nədir?;Hamının birgə təhsili;Yalnız istedadlıların təhsili;Evdə təhsil;Distant imtahan', '"Didaktika" nəyi öyrənir?;Təlim nəzəriyyəsini;Tərbiyə tarixini;Məktəb tikintisini;Uşaq xəstəliklərini', 'Diaqnostik qiymətləndirmə nə vaxt aparılır?;Tədrisdən əvvəl;Yalnız ilin sonunda;Buraxılışdan sonra;Heç vaxt'],
+['Sertifikasiya', 'Dərsin planlaşdırılması', 'Yaxşı dərs aydın təlim məqsədi, fəal öyrənmə və əks-əlaqə üzərində qurulur.',
+ 'Dərs planlaşdırılması nədən başlayır?;Təlim məqsədindən;Ev tapşırığından;Qiymət jurnalından;Zəng vaxtından', 'Əqli hücum nə üçündür?;İdeya toplamaq;İntizam cəzası;Yekun imtahan;Davamiyyət', 'Effektiv əks-əlaqə necə olmalıdır?;Konkret və vaxtında;Ümumi və gec;Yalnız tənqid;Yalnız qiymət', 'Diferensial təlim nədir?;Fərqli ehtiyaclara uyğun tədris;Hamıya eyni tapşırıq;Yalnız mühazirə;Riyazi mövzu', 'KSQ nəyin qısaltmasıdır?;Kiçik summativ qiymətləndirmə;Kollektiv sinif qaydası;Kurikulum sənəd qovluğu;Kiçik sual qrupu'],
+['Azərbaycan dili','Cümlə üzvləri','Baş üzvlər mübtəda və xəbərdir. İkinci dərəcəli üzvlər tamamlıq, təyin və zərflikdir.','Baş üzvlər hansılardır?;Mübtəda və xəbər;Təyin və zərflik;Tamamlıq və təyin;Zərflik və xəbər','"Aysel oxuyur" cümləsində mübtəda?;Aysel;oxuyur;hər ikisi;yoxdur','"Hara?" sualına cavab verən üzv?;Zərflik;Mübtəda;Təyin;Xəbər','"Mavi səma" birləşməsində "mavi"?;Təyin;Tamamlıq;Xəbər;Mübtəda','"Kitabı oxudum" cümləsində "kitabı"?;Tamamlıq;Təyin;Zərflik;Xəbər'],
+['Azərbaycan dili','Sinonim və antonim','Sinonimlər yaxınmənalı, antonimlər əksmənalı, omonimlər isə eyni cür yazılan müxtəlif mənalı sözlərdir.','"Böyük" sözünün antonimi?;kiçik;iri;nəhəng;geniş','"Gözəl" sözünün sinonimi?;qəşəng;çirkin;uzun;sərt','Hansı söz omonimdir?;yaz;kitab;dəftər;qələm','"İsti" sözünün antonimi?;soyuq;ilıq;qaynar;hərarətli','"Ürəkli" sözünün sinonimi?;cəsur;qorxaq;xəsis;tənbəl'],
+['Riyaziyyat','Tənliklər','Tənliyi həll etmək məchulun bərabərliyi doğru edən qiymətini tapmaqdır.','x + 7 = 15 isə x?;8;22;7;9','3x = 27 isə x?;9;24;30;81','2x − 4 = 10 isə x?;7;3;14;5','x² = 49, x>0 isə x?;7;24,5;9;14','x/5 = 6 isə x?;30;11;1;36'],
+['Riyaziyyat','Həndəsə','Üçbucağın daxili bucaqlarının cəmi 180°-dir. Düzbucaqlının sahəsi a·b-dir.','Üçbucağın bucaqları cəmi?;180°;90°;360°;270°','Tərəfi 6 olan kvadratın sahəsi?;36;24;12;18','a=5, b=8 düzbucaqlının perimetri?;26;40;13;30','Katetləri 3 və 4 olan üçbucağın hipotenuzu?;5;7;6;12','Dairənin sahə düsturu?;πr²;2πr;πd;r²'],
+['İngilis dili','Past Simple','Past Simple keçmişdə bitmiş hərəkəti bildirir. Düzgün fellərə -ed artırılır.','I ___ him yesterday.;saw;see;seen;seeing','She ___ TV last night.;watched;watch;watches;watching','___ you go there?;Did;Do you did;Were;Has','Past form of "take"?;took;taked;taken;takes','They ___ at home yesterday.;were;was;are;is'],
+['İngilis dili','Müqayisə dərəcələri','Qısa sifətlərə -er, -est, uzun sifətlərə more, most artırılır.','Ali is ___ than me.;taller;tall;tallest;more tall','This is the ___ book.;most interesting;more interesting;interestingest;interesting','Comparative of "good"?;better;gooder;best;more good','Superlative of "bad"?;worst;baddest;worse;most bad','A car is ___ than a bike.;faster;fast;fastest;more fast'],
+['Azərbaycan tarixi','Qarabağ və Vətən müharibəsi','Vətən müharibəsi 2020-ci il sentyabrın 27-də başladı və noyabrın 10-da üçtərəfli bəyanatla başa çatdı.','Vətən müharibəsi nə vaxt başladı?;27 sentyabr 2020;2 aprel 2016;19 sentyabr 2023;20 yanvar 1990','Zəfər Günü hansı tarixdir?;8 noyabr;10 noyabr;9 may;28 may','Şuşa hansı ildə azad edildi?;2020;2016;2023;1994','Xocalı soyqırımı nə vaxt törədildi?;26 fevral 1992;31 mart 1918;20 yanvar 1990;8 may 1992','Qarabağ xanlığının əsasını kim qoyub?;Pənahəli xan;İbrahimxəlil xan;Cavad xan;Fətəli xan'],
+['Ümumi tarix','Qədim sivilizasiyalar','Şumerlər mixi yazı yaratmışlar. Misir Nil çayı boyunda inkişaf etmişdir.','Mixi yazını kim yaratdı?;Şumerlər;Romalılar;Vikinqlər;Azteklər','Ehramlar əsasən hansı ölkədədir?;Misir;Yunanıstan;Çin;Hindistan','Olimpiya oyunları harada yaranıb?;Qədim Yunanıstan;Qədim Roma;Misir;Babil','Hammurapi hansı dövlətin hökmdarı idi?;Babil;Assuriya;İran;Sparta','Böyük Çin səddi nə üçün tikilib?;Müdafiə;Suvarma;Ticarət;İbadət'],
+['Fizika','İş və güc','Mexaniki iş A = F·s, güc N = A/t düsturu ilə hesablanır.','İşin düsturu?;A = F·s;A = m/V;A = v·t;A = F/S','10 N qüvvə 5 m yol boyu nə qədər iş görür?;50 C;2 C;15 C;500 C','Gücün vahidi?;Vatt;Coul;Nyuton;Om','100 C iş 20 s-də görülüb. Güc?;5 Vt;2000 Vt;80 Vt;0,2 Vt','Sıxlığın düsturu?;m/V;m·V;V/m;F/S'],
+['Kimya','Atomun quruluşu','Atom nüvə və elektronlardan ibarətdir. Nüvədə proton və neytronlar var.','Mənfi yüklü zərrəcik?;Elektron;Proton;Neytron;Nüvə','Yüksüz zərrəcik?;Neytron;Proton;Elektron;İon','Hidrogenin sıra nömrəsi?;1;2;8;6','Oksigenin işarəsi?;O;Ok;Os;H','Qızılın işarəsi?;Au;Ag;Al;Cu'],
+['Biologiya','İnsan orqanizmi','Ağciyərlər tənəffüs, mədə həzm, ürək qan dövranı sistemində iştirak edir.','Tənəffüs orqanı?;Ağciyər;Mədə;Böyrək;Dalaq','Qanda oksigeni nə daşıyır?;Eritrosit;Leykosit;Trombosit;Plazma zülalı olan fibrin','Qanı süzüb sidik əmələ gətirən orqan?;Böyrək;Ürək;Ağciyər;Mədə','Yetkin insanda neçə sümük var (təxminən)?;206;106;306;500','Günəş şüası hansı vitaminin yaranmasına kömək edir?;D;C;A;B12'],
+['İnformatika','İnternet və təhlükəsizlik','Güclü şifrə uzun olur, hərf, rəqəm və simvollardan ibarət olur və başqalarına verilmir.','Ən güclü şifrə hansıdır?;R7!mq#2Lp9z;123456;password;adim2010','Brauzer hansıdır?;Chrome;Excel;Paint;Windows','Şübhəli linklə nə etməli?;Açmamalı;Dərhal açmalı;Dostlara göndərməli;Şifrəni yazmalı','Alqoritm nədir?;Addımlar ardıcıllığı;Kompüter hissəsi;Virus;Fayl növü','HTML nə üçündür?;Veb səhifə quruluşu;Şəkil çəkmək;Antivirus;Elektrik təchizatı'],
+['MİQ','Yaş psixologiyası','J. Piaje uşağın idrak inkişafını dörd mərhələyə bölmüşdür. L. Vıqotski yaxın inkişaf zonası anlayışını irəli sürmüşdür.','Yaxın inkişaf zonası kimə aiddir?;Vıqotski;Piaje;Freyd;Pavlov','Piaje neçə inkişaf mərhələsi göstərib?;4;2;8;12','Şərti refleksi kim öyrənib?;Pavlov;Maslou;Blum;Dyui','Ehtiyaclar iyerarxiyasının müəllifi?;Maslou;Skinner;Piaje;Komenski','Sinif-dərs sisteminin banisi?;Komenski;Sokrat;Vıqotski;Maslou']
+];
+// ---------- 10 suallıq, 5 variantlı sınaqlar (hər sual 5 bal). coğrafiya yoxdur ----------
+function buildExams() {
+  const out = [], seq = (f) => Array.from({ length: 10 }, (_, i) => f(i));
+  const q = (text, right, wrong) => ({ type: 'closed', text, options: [right, ...wrong].map(String), correct: 0, points: 5 });
+  const num = (text, a, unit = '') => q(text, a + unit, [a + 1, a + 2, a > 2 ? a - 1 : a + 3, a > 3 ? a - 2 : a + 4].map(v => v + unit));
+  const add = (subject, title, questions) => out.push({ subject, title, questions });
+  const pairs = (s) => s.split(',').map(x => x.split('='));
+  // sual bankı: düzgün cavab siyahıdakı cütdən, səhvlər digər cütlərdən götürülür
+  const bank = (subject, title, list, ask) => {
+    for (let e = 0; e < 5; e++) add(subject, `${title} ${e + 1}`, seq(i => {
+      const n = e * 10 + i, [k, v] = list[n];
+      return q(ask(k), v, [7, 13, 21, 29].map(d => list[(n + d) % list.length][1]));
+    }));
+  };
+  const [isim, sifet, say, fel, evez] = ['kitab,ev,ağac,şagird,dəniz,qələm,şəhər,çiçək,dağ,müəllim', 'gözəl,qırmızı,böyük,şirin,uca,soyuq,ağıllı,dərin,yaşıl,enli', 'beş,on,üçüncü,yüz,yeddi,birinci,min,iyirmi,altı,doqquz', 'oxudu,yazır,gəldi,qaçır,güldü,baxır,yatdı,aldı,görür,getdi', 'mən,sən,biz,onlar,bu,siz,kim,hamı,özüm,heç kim'].map(s => s.split(','));
+  const kinds = ['isim', 'sifət', 'say', 'fel', 'əvəzlik'], words = [isim, sifet, say, fel, evez];
+  add('Azərbaycan dili', 'Nitq hissəsini tanı', seq(i => q(`Hansı söz ${kinds[i % 5]} sayılır?`, words[i % 5][i], words.filter((_, k) => k !== i % 5).map(w => w[i]))));
+  add('Azərbaycan dili', 'Sözün nitq hissəsi', seq(i => q(`"${words[i % 5][9 - i]}" hansı nitq hissəsidir?`, kinds[i % 5], kinds.filter((_, k) => k !== i % 5))));
+  const ant = pairs('böyük=kiçik,isti=soyuq,uzun=qısa,ağ=qara,gecə=gündüz,dost=düşmən,yaxın=uzaq,ağır=yüngül,köhnə=təzə,varlı=kasıb');
+  const sin = pairs('gözəl=qəşəng,cəsur=qorxmaz,ürək=qəlb,al=qırmızı,vətən=yurd,ağıllı=zəkalı,sevinc=şadlıq,kədər=qəm,güclü=qüvvətli,sürətli=cəld');
+  for (const [title, list, word] of [['Antonimlər', ant, 'antonimi'], ['Sinonimlər', sin, 'sinonimi']])
+    add('Azərbaycan dili', title, list.map(([k, v], i) => q(`"${k}" sözünün ${word} hansıdır?`, v, [1, 3, 5, 7].map(d => list[(i + d) % 10][1]))));
+  const bad = 'kitab,alim,işıq,ildırım,ilan,dünya,şair,ailə,inam,ilıq'.split(','), good = 'dəftər,qələm,ata,çiçək,ulduz,torpaq,dəniz,meşə,bulaq,pəncərə,alma,yarpaq,günəş'.split(',');
+  add('Azərbaycan dili', 'Ahəng qanunu', bad.map((w, i) => q('Hansı sözdə ahəng qanunu pozulub?', w, [0, 3, 6, 9].map(d => good[(i + d) % 13]))));
+  add('Riyaziyyat', 'Toplama və çıxma', seq(i => i % 2 ? num(`${90 + i * 13} − ${17 + i * 4} = ?`, 73 + i * 9) : num(`${25 + i * 17} + ${38 + i * 6} = ?`, 63 + i * 23)));
+  add('Riyaziyyat', 'Vurma və bölmə', seq(i => i % 2 ? num(`${(i + 4) * 8} ÷ 8 = ?`, i + 4) : num(`${i + 6} × ${i + 3} = ?`, (i + 6) * (i + 3))));
+  add('Riyaziyyat', 'Faiz', seq(i => num(`${(i + 2) * 100} ədədinin ${10 + i * 5}%-i neçədir?`, (i + 2) * (10 + i * 5))));
+  add('Riyaziyyat', 'Tənliklər', seq(i => num(`${i + 2}x + ${i + 5} = ${(i + 2) * (i + 3) + i + 5}, x = ?`, i + 3)));
+  add('Riyaziyyat', 'Sahə və perimetr', seq(i => i % 2 ? num(`Tərəfləri ${i + 3} və ${i + 7} olan düzbucaqlının perimetri?`, 4 * i + 20) : num(`Tərəfləri ${i + 4} və ${i + 6} olan düzbucaqlının sahəsi?`, (i + 4) * (i + 6))));
+  bank('İngilis dili', 'Söz ehtiyatı', pairs('book=kitab,house=ev,water=su,bread=çörək,apple=alma,tree=ağac,sun=günəş,moon=ay,star=ulduz,sky=səma,dog=it,cat=pişik,horse=at,bird=quş,fish=balıq,mother=ana,father=ata,sister=bacı,brother=qardaş,friend=dost,school=məktəb,teacher=müəllim,student=şagird,pen=qələm,table=masa,chair=stul,window=pəncərə,door=qapı,city=şəhər,village=kənd,road=yol,river=çay,sea=dəniz,mountain=dağ,forest=meşə,flower=çiçək,hand=əl,head=baş,eye=göz,ear=qulaq,red=qırmızı,green=yaşıl,black=qara,white=ağ,blue=mavi,day=gün,night=gecə,year=il,week=həftə,time=vaxt'), k => `"${k}" sözünün tərcüməsi?`);
+  bank('Kimya', 'Element işarələri', pairs('Hidrogen=H,Helium=He,Litium=Li,Berillium=Be,Bor=B,Karbon=C,Azot=N,Oksigen=O,Flüor=F,Neon=Ne,Natrium=Na,Maqnezium=Mg,Alüminium=Al,Silisium=Si,Fosfor=P,Kükürd=S,Xlor=Cl,Arqon=Ar,Kalium=K,Kalsium=Ca,Titan=Ti,Vanadium=V,Xrom=Cr,Manqan=Mn,Dəmir=Fe,Kobalt=Co,Nikel=Ni,Mis=Cu,Sink=Zn,Qallium=Ga,Germanium=Ge,Arsen=As,Selen=Se,Brom=Br,Kripton=Kr,Rubidium=Rb,Stronsium=Sr,Sirkonium=Zr,Molibden=Mo,Palladium=Pd,Gümüş=Ag,Kadmium=Cd,Qalay=Sn,Yod=I,Ksenon=Xe,Barium=Ba,Platin=Pt,Qızıl=Au,Civə=Hg,Qurğuşun=Pb'), k => `${k} elementinin işarəsi?`);
+  add('Fizika', 'Sürət', seq(i => num(`Cisim ${(i + 2) * (i + 5)} m yolu ${i + 5} saniyəyə gedir. Sürəti?`, i + 2, ' m/s')));
+  add('Fizika', 'Qüvvə', seq(i => num(`Kütlə ${i + 2} kq, təcil ${i + 3} m/s². Qüvvə?`, (i + 2) * (i + 3), ' N')));
+  add('Fizika', 'Mexaniki iş', seq(i => num(`${(i + 1) * 5} N qüvvə ${i + 2} m yolda hansı işi görür?`, (i + 1) * 5 * (i + 2), ' C')));
+  add('Fizika', 'Güc', seq(i => num(`${(i + 4) * (i + 2)} C iş ${i + 2} saniyəyə görülüb. Güc?`, i + 4, ' Vt')));
+  add('Fizika', 'Sıxlıq', seq(i => num(`Kütlə ${(i + 2) * (i + 3)} kq, həcm ${i + 3} m³. Sıxlıq?`, i + 2, ' kq/m³')));
+  add('İnformatika', 'İkilikdən onluğa', seq(i => num(`İkilik ${(i + 5).toString(2)} ədədi onluqda neçədir?`, i + 5)));
+  add('İnformatika', 'Onluqdan ikiliyə', seq(i => q(`${i + 9} ədədi ikilik sistemdə necə yazılır?`, (i + 9).toString(2), [1, 2, 3, 4].map(d => (i + 9 + d).toString(2)))));
+  add('İnformatika', 'Bayt və bit', seq(i => num(`${i + 2} bayt neçə bitdir?`, (i + 2) * 8, ' bit')));
+  add('İnformatika', 'Yaddaş vahidləri', seq(i => num(`${i + 2} KB neçə baytdır?`, (i + 2) * 1024, ' bayt')));
+  add('İnformatika', 'İkilik toplama', seq(i => num(`İkilik ${(i + 3).toString(2)} + ${(i + 6).toString(2)} cəminin onluq qiyməti?`, 2 * i + 9)));
+  return out;
+}
+async function loadSeed(btn) {
+  if (!isAdmin || !await askConfirm('Hazır dərs və sınaqlar əlavə edilsin?', { title: 'Hazır materiallar', okText: 'Əlavə et' })) return;
+  btn.disabled = true;
+  let added = 0;
+  try {
+    for (const [i, [subject, title, content, ...qs]] of SEED.entries()) {
+      const base = { title, subject, grade: 'Ümumi', publishAt: 0, approved: true, teacherId: me.uid, teacherName: profile.name, createdAt: firebase.firestore.FieldValue.serverTimestamp() };
+      const questions = qs.map(line => { const [text, ...options] = line.split(';'); return { type: 'closed', text, options, correct: 0, points: 1 }; });
+      const docs = [['lessons', { ...base, content }], ['exams', { ...base, duration: 5, attempts: 0, deadline: '', questions }]];
+      for (const [col, data] of docs) {
+        const ref = db.collection(col).doc('seed_' + i);
+        if ((await ref.get()).exists) continue; // admin dəyişikliklərinin üstünə yazılmır
+        await ref.set(data);
+        added++;
+      }
+    }
+    for (const [i, e] of buildExams().entries()) {
+      const ref = db.collection('exams').doc('seed5_' + i);
+      if ((await ref.get()).exists) continue;
+      await ref.set({ ...e, grade: 'Ümumi', duration: 10, attempts: 0, deadline: '', publishAt: 0, approved: true, teacherId: me.uid, teacherName: profile.name, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
+      added++;
+    }
+    toast(added ? added + ' material əlavə edildi' : 'Materiallar artıq əlavə edilib', 'success');
+  } catch (e) { toast(friendly(e), 'error'); }
+  btn.disabled = false;
+}
 </script>
 </body>
 </html>
