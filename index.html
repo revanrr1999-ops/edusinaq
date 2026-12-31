@@ -3522,10 +3522,36 @@ let gameScores = [];
 let gameScoreListener = null;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Reytinq hər bazar ertəsi saat 00:00-da sıfırdan başlayır
+function weekStart() {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+  return d.getTime();
+}
+
+// Növbəti sıfırlanmaya qalan vaxt
+function weekLeftText() {
+  const end = new Date(weekStart());
+  end.setDate(end.getDate() + 7);
+  const t = Math.max(0, Math.floor((end - Date.now()) / 1000));
+  const two = n => String(n).padStart(2, '0');
+  return `${Math.floor(t / 86400)} gün ${two(Math.floor(t / 3600) % 24)} saat ${two(Math.floor(t / 60) % 60)} dəq ${two(t % 60)} san`;
+}
+
+let shownWeek = weekStart();
+setInterval(() => {
+  document.querySelectorAll('.week-countdown').forEach(el => el.textContent = weekLeftText());
+  if (shownWeek === weekStart()) return;
+  shownWeek = weekStart(); // yeni həftə: cədvəlləri yenilə
+  if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
+  if (me && profile && (tab === 'exams' || tab === 'games')) renderPanel(true);
+}, 1000);
+
 function startGameScoreListener() {
   if (gameScoreListener) gameScoreListener();
   if (!db || !me) return;
-  gameScoreListener = db.collection('game_scores').where('createdAt', '>=', new Date(Date.now() - WEEK_MS)).orderBy('createdAt', 'desc').limit(1000).onSnapshot(s => {
+  gameScoreListener = db.collection('game_scores').where('createdAt', '>=', new Date(weekStart())).orderBy('createdAt', 'desc').limit(1000).onSnapshot(s => {
     const remote = s.docs.map(d => ({ id: d.id, ...d.data() }));
     gameScores = remote.sort((a, b) => getDocTimeMs(b) - getDocTimeMs(a));
     scoresReady = true;
@@ -3571,7 +3597,7 @@ function getDocTimeMs(d) {
 }
 
 function weeklyExamLeaders(limit = 10) {
-  const cutoff = Date.now() - WEEK_MS;
+  const cutoff = weekStart();
   const byStudent = {};
   sharedExamResults().forEach(r => {
     const t = getDocTimeMs(r);
@@ -3602,7 +3628,7 @@ function weeklyExamLeaders(limit = 10) {
 }
 
 function weeklyGameLeaders(limit = 10) {
-  const cutoff = Date.now() - WEEK_MS;
+  const cutoff = weekStart();
   const byStudent = {};
   gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge').forEach(g => {
     const t = getDocTimeMs(g);
@@ -3623,23 +3649,6 @@ function weeklyGameLeaders(limit = 10) {
     byStudent[g.studentId].totalScore += s;
     byStudent[g.studentId].plays += 1;
   });
-  if (me && profile?.role === 'student') {
-    const localBest = duelBest();
-    if (localBest > 0) {
-      if (!byStudent[me.uid]) {
-        byStudent[me.uid] = {
-          studentId: me.uid,
-          studentName: profile.name || 'Şagird',
-          studentGrade: profile.grade || '',
-          bestScore: localBest,
-          totalScore: localBest,
-          plays: 1
-        };
-      } else if (localBest > byStudent[me.uid].bestScore) {
-        byStudent[me.uid].bestScore = localBest;
-      }
-    }
-  }
   return Object.values(byStudent)
     .sort((a, b) => (b.bestScore - a.bestScore) || (b.totalScore - a.totalScore))
     .slice(0, limit);
@@ -3681,10 +3690,11 @@ function weeklyTopBanner(kind) {
           <div class="font-black text-sm sm:text-base text-slate-900">
             ${isExam ? '🏆 Həftənin Sınaq Liderləri' : '⚔️ Həftənin Oyun Liderləri'}
           </div>
-          <div class="text-[11px] text-slate-500">Son 7 gün • ${esc(myRankText)} • İlk 10-luğu görmək üçün toxun</div>
+          <div class="text-[11px] text-slate-500">Bu həftə • ${esc(myRankText)} • İlk 10-luğu görmək üçün toxun</div>
         </div>
         <span class="btn soft !py-1.5 !px-3 text-xs">İlk 10-luq →</span>
       </div>
+      <div class="rounded-xl bg-amber-100 text-amber-900 text-xs font-bold px-3 py-2 mb-2 tabular-nums">⏳ Sıfırlanmaya: <span class="week-countdown">${weekLeftText()}</span></div>
       <div class="grid sm:grid-cols-3 gap-2">${topPills}</div>
     </div>`;
 }
@@ -3700,11 +3710,12 @@ function openWeeklyLeaderboard(kind = 'exams') {
         <div class="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
           <div>
             <h3 class="font-extrabold text-lg">🏅 Həftəlik İlk 10-luq</h3>
-            <p class="text-xs text-slate-500">Son 7 günün ən yüksək nəticələri</p>
+            <p class="text-xs text-slate-500">Hər bazar ertəsi sıfırlanır</p>
           </div>
           <button type="button" onclick="$('weekly-leaderboard-modal').remove()" class="btn soft !py-1.5 !px-3">Bağla</button>
         </div>
         <div class="px-4 pt-3">
+          <div class="rounded-xl bg-amber-100 text-amber-900 text-xs font-bold text-center px-3 py-2 mb-2 tabular-nums">⏳ Sıfırlanmaya: <span class="week-countdown">${weekLeftText()}</span></div>
           <div class="grid grid-cols-2 p-1 rounded-2xl bg-slate-100">
             <button type="button" id="wl-tab-exams" onclick="activeWeeklyKind='exams';renderWeeklyLeaderboardModal()" class="py-2 rounded-xl text-xs font-extrabold">📝 Sınaqlar</button>
             <button type="button" id="wl-tab-games" onclick="activeWeeklyKind='games';renderWeeklyLeaderboardModal()" class="py-2 rounded-xl text-xs font-extrabold">🎮 Oyunlar</button>
@@ -3796,17 +3807,17 @@ async function deleteStudentWeeklyGameScores(studentId, studentName) {
   }
 }
 
-// studentId verilməsə, bütün şagirdlərin son 7 günlük nəticələri silinir
+// studentId verilməsə, bütün şagirdlərin bu həftəki nəticələri silinir
 async function deleteWeeklyExamResults(studentId = '', studentName = '') {
   if (!isAdmin) return toast('Bu əməliyyatı yalnız admin edə bilər.', 'error');
-  const cutoff = Date.now() - WEEK_MS;
+  const cutoff = weekStart();
   const list = results.filter(r => {
     const t = getDocTimeMs(r);
     return (!t || t >= cutoff) && r.studentId && (!studentId || r.studentId === studentId);
   });
   if (!list.length) return toast('Silinəcək nəticə yoxdur.');
   const who = studentId ? `"${studentName}" adlı şagirdin` : 'Bütün şagirdlərin';
-  if (!await askConfirm(`${who} son 7 gündəki ${list.length} sınaq nəticəsi silinsin? Nəticələr tarixçədən də silinəcək və geri qaytarılmır.`,
+  if (!await askConfirm(`${who} bu həftəki ${list.length} sınaq nəticəsi silinsin? Nəticələr tarixçədən də silinəcək və geri qaytarılmır.`,
     { title: 'Sınaq xalları silinsin?', okText: 'Sil', danger: true })) return;
   try {
     for (let i = 0; i < list.length; i += 225) {
@@ -5534,7 +5545,7 @@ function syncExamScores() {
   results.forEach(r => {
     const t = getDocTimeMs(r), { score } = getResultScores(r);
     if (r.studentId !== me.uid || have.has(r.id) || sharedTried.has(r.id) || !(score > 0)) return;
-    if (t && t < Date.now() - WEEK_MS) return;
+    if (t && t < weekStart()) return;
     sharedTried.add(r.id);
     db.collection('game_scores').doc('exam_' + r.id).set({
       mode: 'exam', resultId: r.id, examId: r.examId || '', examId: r.examId || '', studentId: me.uid, studentName: profile.name || 'Şagird', studentGrade: profile.grade || '',
@@ -5623,7 +5634,7 @@ renderPanel = function(keepFocus = false) {
 </script>
 
 <script>
-// ---------- Sinif yarışı (son 7 gün) ----------
+// ---------- Sinif yarışı (bu həftə) ----------
 // "9a", "9 A", "9-a" eyni sinif sayılır
 function className(grade) {
   const m = String(grade || '').match(/^\s*(\d{1,2})\s*[-–.]?\s*([a-zəçğıöşü](?![a-zəçğıöşü]))?/i);
@@ -5632,7 +5643,7 @@ function className(grade) {
 
 // Şagird xalı: hər sınağın ən yaxşı balı x10 + hər oyunun ən yaxşı xalı (təkrar işləməklə artırmaq olmur)
 function classRanking() {
-  const cutoff = Date.now() - WEEK_MS, best = new Map();
+  const cutoff = weekStart(), best = new Map();
   const add = (r, key, pts) => {
     const cls = className(r.studentGrade), t = getDocTimeMs(r);
     if (!cls || !r.studentId || (t && t < cutoff)) return;
@@ -5653,7 +5664,7 @@ function classCard() {
   const list = classRanking(), mine = className(profile.grade);
   return `<div id="class-race-card" class="card mb-5">
     <b class="block">🏫 Sinif yarışı</b>
-    <p class="text-xs text-slate-500 mb-2">Son 7 gün · sınaq və oyunlarda sinfinə xal qazandır</p>
+    <p class="text-xs text-slate-500 mb-2">Bu həftə · sınaq və oyunlarda sinfinə xal qazandır</p>
     ${list.slice(0, 5).map((c, i) => `<div class="flex justify-between items-center gap-2 rounded-xl border p-2.5 mb-1.5 ${c.name === mine ? 'border-emerald-400 bg-emerald-50' : 'border-slate-200'}">
       <span class="text-sm font-bold">${medalFor(i)} ${esc(c.name)} <span class="text-xs font-semibold text-slate-500">· ${c.students.size} şagird</span></span>
       <b class="text-sm text-indigo-700">${Math.round(c.points)} xal</b></div>`).join('') || '<p class="text-sm text-slate-500">Hələ xal yoxdur.</p>'}
