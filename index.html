@@ -173,7 +173,7 @@ tailwind.config = {
           <option value="student">Şagird</option>
           <option value="teacher">Müəllim</option>
         </select>
-        <input id="reg-code" class="input hidden mt-2" placeholder="Müəllim dəvət kodu" autocomplete="off">
+        <input id="reg-code" class="input hidden mt-2" placeholder="Dəvət kodu (yoxdursa, boş saxlayın)" autocomplete="off">
         <select id="reg-subject" class="input hidden mt-2"><option value="">Fənninizi seçin</option><option>Riyaziyyat</option><option>Azərbaycan dili</option><option>İngilis dili</option><option>Tarix</option><option>Fizika</option><option>Kimya</option><option>Biologiya</option><option>Coğrafiya</option><option>İnformatika</option><option>MİQ</option><option>Sertifikasiya</option></select>
       </div>
       <button id="reg-submit-btn" class="w-full py-3 rounded-xl bg-quizGreen hover:bg-green-700 text-white font-bold text-sm transition">Qeydiyyatdan keç</button>
@@ -794,7 +794,7 @@ async function handleRegister(e) {
   const role = $('reg-role').value;
   const code = $('reg-code').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (role === 'teacher' && !$('reg-subject').value) return toast('Fənninizi seçin.', 'error');
-  if (role === 'teacher' && !code) return toast('Müəllim dəvət kodunu yazın.', 'error');
+  const asking = role === 'teacher' && !code; // kodsuz müəllim: adminə sorğu
   btn.disabled = true;
   let done;
   pendingRegistration = new Promise(r => done = r);
@@ -804,21 +804,26 @@ async function handleRegister(e) {
     const data = {
       name: $('reg-name').value.trim(),
       grade: $('reg-grade').value.trim(),
-      role,
+      role: asking ? 'student' : role,
       createdAt: firebase.firestore.FieldValue.serverTimestamp()
     };
     const batch = db.batch();
-    if (role === 'teacher') {
+    if (asking) {
+      batch.set(db.collection('teacher_requests').doc(cred.user.uid), {
+        uid: cred.user.uid, name: data.name, email: cred.user.email,
+        subject: $('reg-subject').value, createdAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+    } else if (role === 'teacher') {
       data.inviteCode = code;
       data.subject = $('reg-subject').value;
       batch.update(db.collection('invites').doc(code), { usedBy: cred.user.uid });
     }
     batch.set(db.collection('profiles').doc(cred.user.uid), data);
     await batch.commit();
-    toast('Qeydiyyat uğurludur!', 'success');
+    toast(asking ? 'Sorğu adminə göndərildi. Təsdiqə qədər şagird kimi daxil olursunuz.' : 'Qeydiyyat uğurludur!', 'success');
   } catch (err) {
     if (cred) await cred.user.delete().catch(() => auth.signOut());
-    toast(cred && role === 'teacher' ? 'Dəvət kodu yanlışdır və ya artıq istifadə olunub.' : friendly(err), 'error');
+    toast(cred && role === 'teacher' && !asking ? 'Dəvət kodu yanlışdır və ya artıq istifadə olunub.' : friendly(err), 'error');
   } finally {
     btn.disabled = false;
     done();
@@ -6253,6 +6258,34 @@ async function rejectDelete(uid) {
   } catch (e) { toast(friendly(e), 'error'); }
 }
 
+// ---------- Müəllim sorğuları (admin) ----------
+async function openTeacherRequests() {
+  if (!isAdmin) return;
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  try {
+    const snap = await db.collection('teacher_requests').get();
+    sheet('👩‍🏫 Müəllim sorğuları', snap.docs.map(d => ({ ...d.data(), id: d.id })).map(r => `<div class="rounded-2xl border border-slate-200 p-3">
+      <b class="text-sm">${esc(r.name)}</b><div class="text-xs text-slate-500">${esc(r.email)} • ${esc(r.subject)}</div>
+      <div class="flex gap-2 mt-2">
+        <button type="button" class="btn green text-xs" data-uid="${esc(r.id)}" data-subject="${esc(r.subject)}" onclick="decideTeacher(this, true)">Təsdiq et</button>
+        <button type="button" class="btn danger text-xs" data-uid="${esc(r.id)}" onclick="decideTeacher(this, false)">Rədd et</button>
+      </div></div>`).join('') || '<p class="text-sm text-slate-500">Sorğu yoxdur.</p>');
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+async function decideTeacher(btn, ok) {
+  const { uid, subject } = btn.dataset;
+  btn.disabled = true;
+  try {
+    const batch = db.batch();
+    if (ok) batch.update(db.collection('profiles').doc(uid), { role: 'teacher', subject });
+    batch.delete(db.collection('teacher_requests').doc(uid));
+    await batch.commit();
+    toast(ok ? 'Müəllim təsdiqləndi.' : 'Sorğu rədd edildi.', 'success');
+    openTeacherRequests();
+  } catch (e) { btn.disabled = false; toast(friendly(e), 'error'); }
+}
+
 const cabinetBeforeApproval = openCabinet;
 openCabinet = function () {
   cabinetBeforeApproval();
@@ -6262,7 +6295,7 @@ openCabinet = function () {
     const own = last.querySelector('[onclick="startDelete(this, me.uid)"]');
     if (own) own.textContent = '🗑 Hesabı silmək üçün icazə istə';
   } else {
-    last.firstElementChild.insertAdjacentHTML('beforeend', '<button type="button" class="btn soft w-full" onclick="openDeleteRequests()">🗑 Silmə sorğuları</button>');
+    last.firstElementChild.insertAdjacentHTML('beforeend', '<button type="button" class="btn soft w-full" onclick="openDeleteRequests()">🗑 Silmə sorğuları</button><button type="button" class="btn soft w-full" onclick="openTeacherRequests()">👩‍🏫 Müəllim sorğuları</button>');
   }
 };
 </script>
