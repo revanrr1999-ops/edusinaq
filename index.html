@@ -421,28 +421,30 @@ function askConfirm(message, { title = 'Təsdiq edin', okText = 'Bəli', danger 
 // ---------- Geri düyməsi: çıxışdan əvvəl təsdiq ----------
 let exitAsking = false, exitLeaving = false;
 
-// tarixçəyə "keşikçi" qeyd əlavə edir ki, ilk "geri" proqramdan çıxarmasın
+// tarixçədə iki "keşikçi" qeyd saxlanılır: ardıcıl iki "geri" də proqramdan çıxarmır
+const guardLevel = () => history.state?.exitGuard || 0;
 function armExitGuard() {
-  if (exitAsking || exitLeaving || history.state?.exitGuard) return;
-  history.pushState({ exitGuard: true }, '');
+  if (exitAsking || exitLeaving) return;
+  for (let n = guardLevel() + 1; n <= 2; n++) history.pushState({ exitGuard: n }, '');
 }
 // brauzer yalnız istifadəçi toxunandan sonra əlavə olunan qeydi nəzərə alır
-document.addEventListener('click', armExitGuard, true);
+['click', 'pointerup', 'touchend', 'keydown'].forEach(type => document.addEventListener(type, armExitGuard, true));
 
 window.addEventListener('popstate', async () => {
-  if (history.state?.exitGuard || exitAsking || exitLeaving) return;
+  if (guardLevel() >= 2 || exitAsking || exitLeaving) return;
   exitAsking = true;
   const yes = await askConfirm('Proqramdan çıxmaq istəyirsiniz?', { title: 'Çıxış', okText: 'Bəli, çıx' });
   exitAsking = false;
   if (!yes) return armExitGuard();
   exitLeaving = true;
-  history.back();
+  history.go(-(guardLevel() + 1)); // əvvəlki səhifə varsa, ora qayıdır
   window.close();
-  // telefon pəncərəni bağlamağa icazə vermirsə
+  // hələ buradayıqsa, keşikçiləri götürürük ki, növbəti "geri" çıxarsın
   setTimeout(() => {
-    exitLeaving = false;
+    if (guardLevel()) history.go(-guardLevel());
     toast('Çıxmaq üçün bir dəfə də "geri" düyməsini basın.');
-  }, 600);
+    setTimeout(() => exitLeaving = false, 3000);
+  }, 500);
 });
 
 // ---------- Telefon bildirişləri (push) ----------
