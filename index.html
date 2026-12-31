@@ -195,9 +195,9 @@ tailwind.config = {
           <div id="header-role-label" style="display:none" class="text-[11px] font-semibold text-slate-500"></div>
         </div>
       </div>
-      <div class="flex items-center gap-2 rounded-2xl px-3 py-1" style="background:linear-gradient(135deg,#eff6ff,#ecfdf5)">
-        <div class="text-right text-[11px] font-extrabold leading-tight text-indigo-700">Öyrən · Sına<br><span class="text-emerald-600">Uğur qazan!</span></div>
-        <svg width="76" height="48" viewBox="0 0 76 48" aria-hidden="true">
+      <div class="ml-auto shrink-0 flex items-center gap-1.5 rounded-xl px-2 py-1" style="background:linear-gradient(135deg,#eff6ff,#ecfdf5)">
+        <div class="text-right whitespace-nowrap text-[10px] font-extrabold leading-tight text-indigo-700">Öyrən · Sına<br><span class="text-emerald-600">Uğur qazan!</span></div>
+        <svg width="44" height="28" viewBox="0 0 76 48" aria-hidden="true">
           <rect x="4" y="37" width="34" height="7" rx="2" fill="#4f46e5"/>
           <rect x="7" y="30" width="30" height="7" rx="2" fill="#10b981"/>
           <rect x="5" y="23" width="32" height="7" rx="2" fill="#f59e0b"/>
@@ -209,6 +209,7 @@ tailwind.config = {
           <path d="M61 16h7M61 27h7M61 38h7" stroke="#94a3b8" stroke-width="2.5"/>
         </svg>
       </div>
+      <button type="button" onclick="toggleMenu()" aria-label="Menyu" class="shrink-0 w-10 h-10 rounded-xl bg-slate-100 text-xl font-bold">☰</button>
       <div style="display:none">
         <div class="hidden sm:block text-right">
           <div id="header-user-name" class="text-sm font-bold leading-tight"></div>
@@ -7023,6 +7024,26 @@ auth.onAuthStateChanged(user => { if (!user) stopPresence(); });
   const year = m === 11 ? now.getFullYear() + 1 : now.getFullYear();
   $('dashboard-panel').insertAdjacentHTML('beforebegin', `<div class="card text-center font-extrabold mb-3" style="background:linear-gradient(90deg,#b91c1c,#15803d);color:#fff">🎄 Yeni ${year}-ci iliniz mübarək! 🎅</div>`);
 })();
+</script>
+<div id="side-menu" class="hidden fixed inset-0 z-[90] bg-slate-900/50" onclick="toggleMenu(false)">
+  <div id="side-menu-items" class="absolute inset-y-0 right-0 w-64 max-w-[80vw] overflow-y-auto bg-white rounded-l-2xl shadow-xl p-3 flex flex-col gap-1"></div>
+</div>
+<style>
+  #dashboard-tabs { display: none !important; }
+  #side-menu-items { animation: menuIn .22s ease-out; }
+  @keyframes menuIn { from { transform: translateX(100%); } to { transform: none; } }
+  #side-menu-items .nav-item { flex: none; flex-direction: row; justify-content: flex-start; gap: 12px; width: 100%; font-size: 15px; padding: 12px 14px; }
+</style>
+<script>
+function toggleMenu(open) {
+  const menu = document.getElementById('side-menu');
+  const show = open ?? menu.classList.contains('hidden');
+  const exam = document.getElementById('exam-screen');
+  const items = document.getElementById('dashboard-tabs').innerHTML;
+  if (show && (!items.trim() || (exam && !exam.classList.contains('hidden')))) return;
+  document.getElementById('side-menu-items').innerHTML = show ? items : '';
+  menu.classList.toggle('hidden', !show);
+}
 </script>
 </body>
 </html>
