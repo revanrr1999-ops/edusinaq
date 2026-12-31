@@ -3637,6 +3637,7 @@ setInterval(() => {
   document.querySelectorAll('.week-countdown').forEach(el => el.textContent = weekLeftText());
   if (shownWeek === weekStart()) return;
   shownWeek = weekStart(); // yeni həftə: cədvəlləri yenilə
+  loadChampions();
   if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
   if (me && profile && (tab === 'exams' || tab === 'games')) renderPanel(true);
 }, 1000);
@@ -3755,6 +3756,133 @@ function medalFor(i) {
   return i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}.`;
 }
 
+// ---------- Çempionlar zalı: keçmiş həftələrin birinciləri ----------
+let champions = null, championsWeek = 0, championEdits = {};
+
+// hesablanan say + adminin düzəlişi
+function championList(kind) {
+  const all = {};
+  Object.values(champions?.[kind] || {}).forEach(c => all[c.id] = { ...c, base: c.wins });
+  Object.values(championEdits).filter(e => e.kind === kind).forEach(e => {
+    const c = all[e.studentId] ||= { id: e.studentId, name: e.name, wins: 0, base: 0 };
+    c.wins = Math.max(0, c.base + e.adjust);
+  });
+  return Object.values(all).sort((a, b) => b.wins - a.wins);
+}
+
+function openChampionEditor(kind) {
+  if (!isAdmin) return;
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  sheet('👑 Çempionlar zalı: ' + (kind === 'exams' ? 'sınaq' : 'oyun'), championList(kind).map(c => `
+    <div class="flex items-center gap-2 rounded-2xl border border-slate-200 p-3">
+      <b class="text-sm flex-1 truncate">${esc(c.name)}</b>
+      <input type="number" min="0" max="999" value="${c.wins}" class="input !w-20 text-center">
+      <button type="button" class="btn green text-xs" data-id="${esc(c.id)}" onclick="saveChampion('${kind}', this.dataset.id, this.previousElementSibling.value)">Saxla</button>
+    </div>`).join('') + `<p class="text-xs text-slate-500">0 yazsanız, şagird zaldan çıxır.</p>
+    <div id="champ-add"><button type="button" class="btn soft w-full" onclick="addChampionForm('${kind}')">➕ Şagird əlavə et</button></div>`);
+}
+
+async function saveChampion(kind, id, value, name) {
+  const c = championList(kind).find(v => v.id === id) || (name && { name, base: 0 }), wins = Math.floor(Number(value));
+  if (!isAdmin || !c || value === '' || !(wins >= 0 && wins <= 999)) return toast('0-999 arası rəqəm yazın.', 'error');
+  const edit = { kind, studentId: id, name: c.name, adjust: wins - c.base };
+  try {
+    await db.collection('champion_edits').doc(kind + '_' + id).set(edit);
+    championEdits[kind + '_' + id] = edit;
+    toast('Yadda saxlanıldı.', 'success');
+    if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
+    renderPanel();
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+function countChampions(list) {
+  const weeks = {};
+  list.forEach(g => {
+    const t = getDocTimeMs(g);
+    if (!t || !g.studentId || g.mode === 'challenge') return;
+    const d = new Date(t);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+    const kind = g.mode === 'exam' ? 'exams' : 'games';
+    const week = weeks[kind + d.getTime()] ||= { kind, students: {} };
+    const u = week.students[g.studentId] ||= { id: g.studentId, name: g.studentName || 'Şagird', exams: {}, best: 0, total: 0 };
+    const pts = rankPoints(g);
+    if (kind === 'exams') {
+      const key = g.examId || g.resultId || g.id;
+      u.exams[key] = Math.max(u.exams[key] || 0, pts);
+    } else {
+      u.best = Math.max(u.best, pts);
+      u.total += pts;
+    }
+  });
+  const out = { exams: {}, games: {} };
+  Object.values(weeks).forEach(({ kind, students }) => {
+    const score = u => kind === 'exams' ? roundPts(Object.values(u.exams).reduce((a, b) => a + b, 0)) : u.best;
+    const win = Object.values(students).sort((a, b) => score(b) - score(a) || b.total - a.total)[0];
+    if (!win || score(win) <= 0) return;
+    const c = out[kind][win.id] ||= { id: win.id, name: win.name, wins: 0 };
+    c.wins++;
+  });
+  return out;
+}
+
+async function loadChampions() {
+  const week = weekStart();
+  if (championsWeek === week || !me) return;
+  championsWeek = week;
+  try {
+    const snap = await db.collection('game_scores').where('createdAt', '<', new Date(week)).orderBy('createdAt', 'desc').limit(3000).get();
+    champions = countChampions(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    try {
+      const edits = await db.collection('champion_edits').get();
+      championEdits = Object.fromEntries(edits.docs.map(d => [d.id, d.data()]));
+    } catch (e) { console.warn('Çempion düzəlişləri yüklənmədi:', e); }
+    if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
+    if (tab === 'exams' || tab === 'games') renderPanel();
+  } catch (e) { championsWeek = 0; console.warn('Çempionlar yüklənmədi:', e); }
+}
+
+const champTitle = n => n >= 5 ? '🥇 Əfsanə' : n >= 3 ? '🥈 Usta' : '🥉 Çempion';
+function champBadge(kind, id) {
+  const c = championList(kind).find(v => v.id === id);
+  return c?.wins ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 ml-1">👑 ${c.wins}</span>` : '';
+}
+function championsHall(kind) {
+  loadChampions();
+  const all = championList(kind), top = all.filter(c => c.wins).slice(0, 3);
+  return `<div class="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 mb-2 text-xs">
+    <div class="flex items-center justify-between"><b class="text-amber-900">👑 Çempionlar zalı</b>
+    ${isAdmin ? `<button type="button" class="btn soft !py-1 !px-2 text-xs" onclick="event.stopPropagation();openChampionEditor('${kind}')">✏️ Redaktə</button>` : ''}</div>
+    ${top.map(c => `<div class="flex justify-between gap-2 mt-1"><span class="truncate font-bold">${esc(c.name)}</span><span class="shrink-0">${champTitle(c.wins)} · ${c.wins} dəfə</span></div>`).join('') || '<p class="mt-1 text-slate-500">Hələ çempion yoxdur. Həftənin birincisi bura düşəcək.</p>'}
+  </div>`;
+}
+
+async function openChampions() {
+  document.querySelectorAll('.sheet').forEach(x => x.remove());
+  await loadChampions();
+  sheet('👑 Çempionlar zalı', '<p class="text-xs font-bold">📝 Sınaqlar</p>' + championsHall('exams') + '<p class="text-xs font-bold mt-3">🎮 Oyunlar</p>' + championsHall('games'));
+}
+
+// admin zala şagirdi əl ilə əlavə edir
+async function addChampionForm(kind) {
+  try {
+    const snap = await db.collection('profiles').where('role', '==', 'student').get();
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.name).localeCompare(String(b.name), 'az'));
+    const box = $('champ-add');
+    if (!box) return;
+    box.innerHTML = `<select id="champ-student" class="input">${list.map(u => `<option value="${esc(u.id)}" data-name="${esc(u.name)}">${esc(u.name)} (${esc(u.grade || '')})</option>`).join('')}</select>
+      <div class="flex gap-2 mt-2"><input id="champ-wins" type="number" min="1" max="999" value="1" class="input !w-24 text-center">
+      <button type="button" class="btn green" onclick="addChampion('${kind}')">Əlavə et</button></div>`;
+  } catch (e) { toast(friendly(e), 'error'); }
+}
+
+async function addChampion(kind) {
+  const o = $('champ-student').selectedOptions[0];
+  if (!o) return;
+  await saveChampion(kind, o.value, $('champ-wins').value, o.dataset.name);
+  openChampionEditor(kind);
+}
+
 function weeklyTopBanner(kind) {
   const isExam = kind === 'exams';
   const leaders = isExam ? weeklyExamLeaders(3) : weeklyGameLeaders(3);
@@ -3768,7 +3896,7 @@ function weeklyTopBanner(kind) {
           <div class="min-w-0 flex items-center gap-2">
             <span class="font-black text-sm">${medalFor(i)}</span>
             <div class="truncate">
-              <div class="font-extrabold text-slate-900 truncate">${esc(u.studentName)}</div>
+              <div class="font-extrabold text-slate-900 truncate">${esc(u.studentName)}${champBadge(kind, u.studentId)}</div>
               <div class="text-[10px] text-slate-500">${esc(u.studentGrade || 'Şagird')}</div>
             </div>
           </div>
@@ -3792,6 +3920,7 @@ function weeklyTopBanner(kind) {
         <span class="btn soft !py-1.5 !px-3 text-xs">İlk 10-luq →</span>
       </div>
       <div class="rounded-xl bg-amber-100 text-amber-900 text-xs font-bold px-3 py-2 mb-2 tabular-nums">⏳ Sıfırlanmaya: <span class="week-countdown">${weekLeftText()}</span></div>
+      ${championsHall(kind)}
       <div class="grid sm:grid-cols-3 gap-2">${topPills}</div>
     </div>`;
 }
@@ -3854,7 +3983,7 @@ function renderWeeklyLeaderboardModal() {
         <div class="flex items-center gap-3 min-w-0">
           <div class="w-8 text-center font-black text-base">${medalFor(i)}</div>
           <div class="min-w-0">
-            <div class="font-extrabold text-sm text-slate-900 truncate">${esc(u.studentName)} ${isMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-600 text-white ml-1">Sən</span>' : ''}</div>
+            <div class="font-extrabold text-sm text-slate-900 truncate">${esc(u.studentName)} ${isMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-600 text-white ml-1">Sən</span>' : ''}${champBadge(activeWeeklyKind, u.studentId)}</div>
             <div class="text-xs text-slate-500">${esc(u.studentGrade || 'Şagird')} • ${isExam ? `${u.count} sınaq · ort. ${u.avgPercent}%` : `${u.plays} oyun`}</div>
           </div>
         </div>
@@ -6308,7 +6437,7 @@ openCabinet = function () {
     const own = last.querySelector('[onclick="startDelete(this, me.uid)"]');
     if (own) own.textContent = '🗑 Hesabı silmək üçün icazə istə';
   } else {
-    last.firstElementChild.insertAdjacentHTML('beforeend', '<button type="button" class="btn soft w-full" onclick="openDeleteRequests()">🗑 Silmə sorğuları</button><button type="button" class="btn soft w-full" onclick="openTeacherRequests()">👩‍🏫 Müəllim sorğuları</button>');
+    last.firstElementChild.insertAdjacentHTML('beforeend', '<button type="button" class="btn soft w-full" onclick="openDeleteRequests()">🗑 Silmə sorğuları</button><button type="button" class="btn soft w-full" onclick="openTeacherRequests()">👩‍🏫 Müəllim sorğuları</button><button type="button" class="btn soft w-full" onclick="openChampions()">👑 Çempionlar zalı</button>');
   }
 };
 </script>
