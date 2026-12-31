@@ -521,12 +521,12 @@ function editNews(id) {
   $('news-title').value = n.title;
   $('news-text').value = n.text;
   $('news-submit').textContent = 'Dəyişikliyi yadda saxla';
-  $('news-title').focus();
+  $('news-text').focus();
 }
 function renderNews() {
   const bar = $('news-bar');
   bar.classList.toggle('hidden', !news.length && !isAdmin);
-  const text = news.map(n => `${n.title} — ${n.text}`.replace(/\s+/g, ' ')).join('     •     ') || 'Xəbər əlavə etmək üçün toxunun';
+  const text = news.map(n => n.text.replace(/\s+/g, ' ')).join('     •     ') || 'Xəbər əlavə etmək üçün toxunun';
   const track = $('news-track');
   if (track.textContent !== text) {
     track.textContent = text;
@@ -534,7 +534,7 @@ function renderNews() {
   applyNewsStyle($('news-speed') ? formStyle() : newsStyle);
   if ($('news-list')) $('news-list').innerHTML = news.map(n => `
     <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3">
-      <div class="font-bold text-sm">${esc(n.title)}</div>
+      
       <p class="text-sm text-slate-600 mt-1 whitespace-pre-line break-words">${esc(n.text)}</p>
       <div class="flex justify-between gap-2 mt-2 text-[11px] text-slate-400">
         <span>${esc(new Date(noticeTime(n)).toLocaleDateString('az-AZ'))}</span>
@@ -546,8 +546,8 @@ function openNews() {
   newsEditId = null;
   sheet('📰 Xəbərlər və elanlar', `${isAdmin ? `
     <form onsubmit="sendNews(event)" class="space-y-2 pb-3 border-b border-slate-100">
-      <input id="news-title" required maxlength="100" class="input" placeholder="Xəbərin başlığı">
-      <textarea id="news-text" required maxlength="500" rows="3" class="input" placeholder="Ətraflı mətn"></textarea>
+      <input id="news-title" type="hidden" value="">
+      <textarea id="news-text" required maxlength="500" rows="3" class="input" placeholder="Elanın mətni"></textarea>
       <button id="news-submit" class="btn green w-full">Elan et</button>
     </form>
     <details class="pb-3 border-b border-slate-100">
@@ -570,7 +570,7 @@ async function sendNews(e) {
   const form = e.target, btn = e.submitter;
   if (btn) btn.disabled = true;
   try {
-    const title = $('news-title').value.trim(), text = $('news-text').value.trim();
+    const title = 'Elan', text = $('news-text').value.trim();
     let edited = false;
     if (newsEditId) {
       // redaktə olunan xəbər artıq silinibsə, yenisi kimi paylaşılır
@@ -638,7 +638,7 @@ function renderNotices() {
       <div class="font-bold text-sm">${icons[n.type] || '💬'} ${esc(n.title)}</div>
       <p class="text-sm text-slate-600 mt-1 whitespace-pre-line break-words">${esc(n.text)}</p>
       <div class="flex justify-between items-center gap-2 mt-2 text-[11px] text-slate-400">
-        <span>${esc(n.teacherName)} • ${esc(new Date(noticeTime(n)).toLocaleString('az-AZ'))}</span>
+        <span>${esc(n.teacherName)}${n.teacherId === adminUid ? VERIFIED : ''} • ${esc(new Date(noticeTime(n)).toLocaleString('az-AZ'))}</span>
         ${isAdmin ? `<button onclick="deleteNotice('${n.id}')" class="text-red-600 font-bold">Sil</button>` : ''}
       </div>
     </div>`).join('') || '<p class="text-sm text-slate-500 text-center py-4">Hələ bildiriş yoxdur.</p>';
@@ -911,10 +911,20 @@ function startListeners() {
   }, e => toast(friendly(e), 'error'));
 }
 
+// təsdiqlənmiş admin nişanı
+const VERIFIED = '<svg viewBox="0 0 24 24" width="16" height="16" aria-label="Təsdiqlənmiş admin" style="display:inline;vertical-align:-3px;margin-left:4px"><circle cx="12" cy="12" r="11" fill="#1d9bf0"/><path d="M7 12.5l3.2 3.2L17 9" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+let adminUid = '';
+function markAdmin() {
+  const ref = db.collection('about').doc('admin');
+  if (isAdmin) { adminUid = me.uid; ref.set({ uid: me.uid }).catch(e => console.warn(e)); }
+  else ref.get().then(d => { adminUid = d.data()?.uid || ''; }).catch(e => console.warn(e));
+}
+
 function openDashboard() {
   $('auth-screen').classList.add('hidden');
   $('dashboard-wrapper').classList.remove('hidden');
-  $('header-user-name').textContent = profile.name || me.email;
+  $('header-user-name').innerHTML = esc(profile.name || me.email) + (isAdmin ? VERIFIED : '');
+  markAdmin();
   $('header-user-meta').textContent = profile.grade || me.email;
   $('header-role-label').textContent = profile.role === 'teacher' ? 'Müəllim paneli' : 'Şagird paneli';
   tab = 'exams';
@@ -2222,6 +2232,7 @@ function openCabinet() {
   const avg = list.length ? Math.round(list.reduce((s, r) => s + (Number(r.percent) || 0), 0) / list.length) : 0;
   const top = `<img id="cab-photo" alt="Profil şəkli" src="${esc(profile.photo || '')}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;background:#e2e8f0;margin:0 auto">
     <label class="block text-sm font-bold">Profil şəkli<input type="file" accept="image/*" class="input" onchange="savePhoto(this)"></label>
+    ${isAdmin ? `<div class="font-extrabold text-center">${esc(profile.name || me.email)}${VERIFIED}</div>` : ''}
     <div class="text-sm font-bold">${teacher ? 'Müəllim' + (profile.subject ? ' · ' + esc(profile.subject) : '') : 'Şagird'}</div>
     <div class="text-sm">🏆 ${teacher ? 'Şagird nəticələri' : 'Verdiyim sınaqlar'}: <b>${list.length}</b> · Orta nəticə: <b>${avg}%</b></div>`;
   const fields = CABINET_FIELDS.filter(([k]) => !(teacher && k === 'grade')).map(([k, label]) => `<label class="block text-sm font-bold">${label}
@@ -2262,7 +2273,7 @@ async function saveCabinet(btn) {
   try {
     await db.collection('profiles').doc(me.uid).update(data);
     Object.assign(profile, data);
-    document.getElementById('header-user-name').textContent = data.name;
+    document.getElementById('header-user-name').innerHTML = esc(data.name) + (isAdmin ? VERIFIED : '');
     btn.closest('.sheet').remove();
     toast('Məlumat yadda saxlanıldı.');
   } catch (e) { toast(friendly(e), 'error'); }
@@ -2423,7 +2434,7 @@ async function openAbout() {
   sheet('Proqram haqqında', `
     ${v.photo.startsWith('data:image/') ? `<img src="${esc(v.photo)}" alt="" style="width:110px;height:110px;object-fit:cover;border-radius:50%;margin:0 auto">` : ''}
     <p class="text-sm" style="white-space:pre-line">${esc(v.info)}</p>
-    <p class="text-sm">Müəllif: <b>${esc(v.name)}</b></p>
+    <p class="text-sm">Müəllif: <b>${esc(v.name)}</b>${VERIFIED}</p>
     <p class="text-sm">Əlaqə: <a href="mailto:${esc(v.email)}" ${link}>${esc(v.email)}</a></p>
     <p class="text-sm">Telefon: <a href="tel:${esc(v.phone.replace(/[^+\d]/g, ''))}" ${link}>${esc(v.phone)}</a></p>
     <p class="text-xs text-slate-500">Versiya 1.0</p>
