@@ -2423,6 +2423,16 @@ function addBulk() {
 // Proqram haqqında (müəllif məlumatını yalnız admin dəyişir: about/info sənədi)
 const ABOUT_DEFAULT = { name: 'Rəvan Rzazadə', email: 'revanrr1999@gmail.com', phone: '051-252-62-60', info: 'EduSınaq müəllim və şagirdlər üçün dərs və sınaq platformasıdır.', photo: '' };
 let aboutData = { ...ABOUT_DEFAULT }, aboutPhoto = '';
+const SOCIALS = [['instagram', 'Instagram', '#c13584'], ['facebook', 'Facebook', '#1877f2'], ['tiktok', 'TikTok', '#111111'], ['youtube', 'YouTube', '#e00000']];
+// yalnız https linki qəbul edilir; "https://" yazılmayıbsa, əlavə olunur
+function socialUrl(text) {
+  const t = String(text || '').trim();
+  if (!t) return '';
+  try {
+    const u = new URL(/^https?:\/\//i.test(t) ? t.replace(/^http:/i, 'https:') : 'https://' + t);
+    return u.hostname.includes('.') ? u.href : '';
+  } catch { return ''; }
+}
 async function openAbout() {
   try {
     const d = await db.collection('about').doc('info').get();
@@ -2437,6 +2447,7 @@ async function openAbout() {
     <p class="text-sm">Müəllif: <b>${esc(v.name)}</b>${VERIFIED}</p>
     <p class="text-sm">Əlaqə: <a href="mailto:${esc(v.email)}" ${link}>${esc(v.email)}</a></p>
     <p class="text-sm">Telefon: <a href="tel:${esc(v.phone.replace(/[^+\d]/g, ''))}" ${link}>${esc(v.phone)}</a></p>
+    <div class="grid grid-cols-2 gap-2">${SOCIALS.map(([k, label, color]) => socialUrl(v[k]) ? `<a href="${esc(socialUrl(v[k]))}" target="_blank" rel="noopener noreferrer" class="btn text-center" style="background:${color};color:#fff">${label}</a>` : '').join('')}</div>
     <p class="text-xs text-slate-500">Versiya 1.0</p>
     ${isAdmin ? `<details><summary class="font-bold text-sm">✏️ Redaktə et</summary><div class="space-y-2 mt-2">
       <label class="block text-xs font-bold">Şəkil<input type="file" accept="image/*" class="input" onchange="pickAboutPhoto(this)"></label>
@@ -2444,6 +2455,7 @@ async function openAbout() {
       <input id="about-email" class="input" maxlength="80" type="email" placeholder="E-poçt" value="${esc(v.email)}">
       <input id="about-phone" class="input" maxlength="30" placeholder="Telefon" value="${esc(v.phone)}">
       <textarea id="about-info" class="input" rows="4" maxlength="1000" placeholder="Məlumat">${esc(v.info)}</textarea>
+      ${SOCIALS.map(([k, label]) => `<input id="about-${k}" class="input" maxlength="200" inputmode="url" placeholder="${label} linki" value="${esc(v[k] || '')}">`).join('')}
       <button type="button" class="btn green w-full" onclick="saveAbout()">Yadda saxla</button></div></details>` : ''}`);
 }
 function pickAboutPhoto(input) {
@@ -2465,8 +2477,10 @@ function pickAboutPhoto(input) {
 async function saveAbout() {
   if (!isAdmin) return;
   const val = id => $('about-' + id).value.trim();
+  if (SOCIALS.some(([k]) => val(k) && !socialUrl(val(k)))) return toast('Linklərdən biri düzgün deyil.', 'error');
+  const links = Object.fromEntries(SOCIALS.map(([k]) => [k, socialUrl(val(k))]));
   try {
-    await db.collection('about').doc('info').set({ name: val('name'), email: val('email'), phone: val('phone'), info: val('info'), photo: aboutPhoto });
+    await db.collection('about').doc('info').set({ ...links, name: val('name'), email: val('email'), phone: val('phone'), info: val('info'), photo: aboutPhoto });
     toast('Yadda saxlanıldı', 'success');
     openAbout();
   } catch (e) { toast(friendly(e), 'error'); }
