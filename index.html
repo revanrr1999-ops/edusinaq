@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="az">
+<html lang="az" translate="no">
 <head>
 <meta charset="UTF-8">
+<meta name="google" content="notranslate">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>EduSınaq — Dərs və Sınaq Platforması</title>
 <script src="https://cdn.tailwindcss.com"></script>
@@ -380,7 +381,7 @@ async function openFile(path) {
 function loadImages(root) {
   root.querySelectorAll('img[data-path]').forEach(async img => {
     try { img.src = await signedUrl(img.dataset.path); }
-    catch (e) { img.alt = 'Şəkil yüklənmədi'; }
+    catch (e) { img.alt = 'Şəkil yüklənmədi'; toast('Şəkil xətası: ' + e.message, 'error'); img.insertAdjacentText('afterend', ' Xəta: ' + e.message); }
   });
 }
 
@@ -5831,7 +5832,7 @@ async function renderMapRound() {
       <button type="button" class="btn green w-full" onclick="nextMapRound()">${game.pos + 1 < game.list.length ? 'Növbəti →' : 'Bitir ✓'}</button>`;
   };
   try { img.src = await signedUrl(q.imagePath); }
-  catch { $('map-feedback').innerHTML = '<p class="text-sm">Xəritə yüklənmədi.</p><button type="button" class="btn soft w-full" onclick="nextMapRound()">Keç →</button>'; }
+  catch (err) { toast('Şəkil xətası: ' + err.message, 'error'); $('map-feedback').innerHTML = '<p class="text-sm">Xəritə yüklənmədi.</p><button type="button" class="btn soft w-full" onclick="nextMapRound()">Keç →</button>'; }
 }
 
 function nextMapRound() {
