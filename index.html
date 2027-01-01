@@ -5821,7 +5821,7 @@ const sharedTried = new Set();
 // Admin saytı açanda reytinqdəki təkrar cəhd xalları silinir (nəticələrin özü tarixçədə qalır)
 const removedRepeats = new Set();
 function removeRepeatScores() {
-  const official = new Set(firstAttempts(results).map(r => r.id));
+  const official = new Set(ratedAttempts(results).map(r => r.id));
   const repeats = new Set(results.filter(r => !official.has(r.id)).map(r => r.id));
   gameScores.filter(g => g.mode === 'exam' && repeats.has(g.resultId) && !removedRepeats.has(g.resultId)).forEach(g => {
     removedRepeats.add(g.resultId);
@@ -5833,7 +5833,7 @@ function syncExamScores() {
   if (scoresReady && me && isAdmin) removeRepeatScores();
   if (!scoresReady || !me || profile?.role !== 'student') return;
   const have = new Set(gameScores.map(g => g.resultId).filter(Boolean));
-  firstAttempts(results).forEach(r => {
+  ratedAttempts(results).forEach(r => {
     const t = getDocTimeMs(r), { score } = getResultScores(r);
     if (r.studentId !== me.uid || have.has(r.id) || sharedTried.has(r.id) || !(score > 0)) return;
     if (t && t < weekStart()) return;
@@ -5845,11 +5845,24 @@ function syncExamScores() {
   });
 }
 
+// Günlük reytinqə düşən cəhdlər: ilk işləmə tam bal, sonrakı günlərdə günün ilk təkrarı 50% bal
+function ratedAttempts(list) {
+  const days = new Map(), seen = new Set();
+  [...list].sort((a, b) => attemptTime(a) - attemptTime(b)).forEach(r => {
+    const exam = r.studentId + '|' + (r.examId || r.resultId || r.id);
+    const key = exam + '|' + dayKey(new Date(getDocTimeMs(r) || Date.now()));
+    if (!days.has(key)) days.set(key, seen.has(exam) ? { ...r, rank: roundPts(rankPoints(r) / 2) } : r);
+    seen.add(exam);
+  });
+  return [...days.values()];
+}
+
 function sharedExamResults() {
   const all = new Map();
   gameScores.filter(g => g.mode === 'exam').forEach(g => all.set(g.resultId, g));
-  results.forEach(r => all.set(r.id, r));
-  return firstAttempts([...all.values()]);
+  results.forEach(r => all.delete(r.id));
+  ratedAttempts(results).forEach(r => all.set(r.id, r));
+  return [...all.values()];
 }
 
 // ---------- Oyun: Xəritədə tap ----------
