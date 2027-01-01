@@ -7652,6 +7652,15 @@ auth.onAuthStateChanged(user => { if (!user) stopPresence(); });
 .snow{position:fixed;top:-20px;z-index:115;pointer-events:none;color:#8ec5e8;animation:snowfall linear infinite}
 @keyframes snowfall{to{transform:translate(30px,105vh) rotate(360deg)}}
 .santa{position:absolute;pointer-events:none;transform:rotate(-20deg)}
+.santa{animation:santa-toss 3.2s ease-in-out infinite}
+@keyframes santa-toss{
+0%,50%,100%{transform:translate(0,0) rotate(-20deg)}
+56%{transform:translate(0,2px) rotate(-20deg) scale(1.1,.85)}
+68%{transform:translate(8px,-16px) rotate(160deg)}
+80%{transform:translate(0,0) rotate(340deg)}
+86%{transform:translate(0,-5px) rotate(330deg)}
+92%{transform:translate(0,0) rotate(340deg)}}
+@media (prefers-reduced-motion:reduce){.santa{animation:none}}
 @media (prefers-reduced-motion:reduce){.snow{display:none}}
 </style>
 <script>
@@ -7743,6 +7752,126 @@ function toggleMenu(open) {
     reset();
   });
   addEventListener('touchcancel', reset);
+})();
+</script>
+<!-- EduBələdçi -->
+<style>
+#gb-btn,#gb-box{position:fixed;right:14px;z-index:45}
+#gb-btn{bottom:96px;width:58px;height:58px;touch-action:none;user-select:none;cursor:grab}
+#gb-btn .gb-tile{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%;border-radius:17px;background:linear-gradient(135deg,#2b52d9,#4338ca);box-shadow:0 0 0 3px #fff,0 8px 20px #0005;color:#fff;font:900 25px Inter,sans-serif;animation:gb-float 2.4s ease-in-out infinite}
+#gb-btn b{color:#6ee7b7}
+#gb-btn i{position:absolute;right:5px;bottom:5px;width:11px;height:11px;border-radius:50%;background:#22c55e;border:2px solid #fff;animation:gb-pulse 1.6s infinite}
+#gb-btn .gb-cap{position:absolute;left:-14px;top:-19px;font-size:30px;font-style:normal;transform:rotate(-20deg);animation:gb-cap 2.4s ease-in-out infinite}
+@keyframes gb-float{50%{transform:translateY(-7px)}}
+@keyframes gb-cap{0%,60%,100%{transform:rotate(-20deg)}70%{transform:translateY(-8px) rotate(6deg)}80%{transform:rotate(-28deg)}}
+@keyframes gb-pulse{0%{box-shadow:0 0 0 0 #22c55ecc}100%{box-shadow:0 0 0 9px #22c55e00}}
+@media (prefers-reduced-motion:reduce){#gb-btn *{animation:none!important}}
+#gb-box{bottom:164px;width:min(370px,calc(100vw - 28px));height:min(520px,calc(100dvh - 190px));display:none;flex-direction:column;background:#fff;color:#10264d;border-radius:22px;overflow:hidden;box-shadow:0 14px 40px #0005}
+#gb-box header{background:#1d63e8;color:#fff;padding:14px 16px;display:flex;justify-content:space-between;font-weight:800}
+#gb-log{flex:1;overflow:auto;padding:12px;background:#f6faff;font-size:14px}
+.gb-msg{background:#fff;border:1px solid #dbe5f1;border-radius:16px;padding:10px 13px;margin:0 0 8px}
+.gb-me{background:#1d63e8;color:#fff;margin-left:40px}
+.gb-chip{border:1px solid #cfe0f5;background:#fff;color:#10264d;border-radius:99px;padding:8px 13px;margin:0 6px 7px 0;font-weight:600;text-align:left}
+#gb-form{display:flex;gap:8px;padding:10px;border-top:1px solid #e2e8f0}
+#gb-in{flex:1;min-width:0;border:1px solid #22c1dc;border-radius:99px;padding:10px 14px;font-size:16px;background:#fff}
+#gb-form button{width:44px;border-radius:50%;background:#1d63e8;color:#fff;font-size:20px}
+</style>
+<button id="gb-btn" type="button" aria-label="Bələdçi" hidden><span class="gb-tile">E<b>S</b><i></i><span class="gb-cap">🎓</span></span></button>
+<div id="gb-box"><header><span>🎓 EduBələdçi</span><button type="button" id="gb-x" aria-label="Bağla">✖</button></header>
+<div id="gb-log" aria-live="polite"></div>
+<form id="gb-form"><input id="gb-in" placeholder="Məs.: iqlim, 9-cu sinif, sınaq" autocomplete="off"><button aria-label="Göndər">→</button></form></div>
+<script>
+(() => {
+  const el = id => document.getElementById(id), box = el('gb-box'), log = el('gb-log'), btn = el('gb-btn');
+  const low = s => String(s || '').toLocaleLowerCase('az').trim();
+  const show = on => box.style.display = on ? 'flex' : 'none';
+  function say(text, mine) {
+    const d = document.createElement('div');
+    d.className = 'gb-msg' + (mine ? ' gb-me' : '');
+    d.textContent = text; log.append(d); log.scrollTop = log.scrollHeight;
+    return d;
+  }
+  function chips(list) {
+    const w = document.createElement('div');
+    list.forEach(([label, fn]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'gb-chip'; b.textContent = label; b.onclick = fn; w.append(b);
+    });
+    log.append(w); log.scrollTop = log.scrollHeight;
+  }
+  function go(t, q) { show(false); setTab(t); if (q) onSearch(q); scrollTo(0, 0); }
+  const visible = list => list.filter(x => x.builtin || typeof forMe !== 'function' || forMe(x));
+  const sections = [
+    ['📝 Sınaqlar', 'exams', 'sınaq test'], ['📚 Mövzular', 'lessons', 'mövzu dərs konspekt'],
+    ['🎮 Oyunlar', 'games', 'oyun'], ['🏆 Nəticələr', 'results', 'nəticə bal reytinq'],
+    ['🗺️ Xəritə', 'dim', 'xəritə'], ['📋 İmtahan', 'mock', 'imtahan blok buraxılış']
+  ];
+  function weak() {
+    const mine = firstAttempts(results).filter(r => r.studentId === me.uid && Number(r.percent) < 60);
+    const found = [...new Set(mine.map(r => exams.find(x => x.id === r.examId)).filter(Boolean))];
+    if (!found.length) return say('60%-dən aşağı nəticən tapılmadı.');
+    say('Bu sınaqları təkrar etməyin yaxşı olar:');
+    chips(found.slice(0, 8).map(x => ['📝 ' + x.title, () => go('exams', x.title)]));
+  }
+  function search(text) {
+    const words = low(text).split(/\s+/).filter(Boolean);
+    const match = x => words.every(w => low([x.title, x.subject, x.grade].join(' ')).includes(w));
+    const hits = [
+      ...visible(lessons).filter(match).map(x => ['📚 ' + x.title, () => go('lessons', x.title)]),
+      ...visible(exams).filter(match).map(x => ['📝 ' + x.title, () => go('exams', x.title)]),
+      ...sections.filter(s => words.some(w => w.length > 2 && s[2].includes(w))).map(s => [s[0], () => go(s[1])])
+    ];
+    if (!hits.length) return say('Tapmadım. Başqa sözlə yaz, məsələn mövzunun adını.');
+    say(hits.length > 10 ? 'İlk 10 nəticə (daha dəqiq yaza bilərsən):' : 'Bunları tapdım:');
+    chips(hits.slice(0, 10));
+  }
+  // ikonu sürüşdürmək
+  let start = null, moved = false, pos = null;
+  function place(x, y) {
+    x = Math.max(6, Math.min(x, innerWidth - 64));
+    y = Math.max(6, Math.min(y, innerHeight - 64));
+    Object.assign(btn.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+  }
+  try { pos = JSON.parse(localStorage.getItem('gb-pos')); } catch {}
+  if (pos) place(pos.x, pos.y);
+  addEventListener('resize', () => { if (pos) place(pos.x, pos.y); });
+  btn.onpointerdown = e => {
+    const r = btn.getBoundingClientRect();
+    start = { x: e.clientX, y: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top };
+    moved = false;
+    btn.setPointerCapture(e.pointerId);
+  };
+  btn.onpointermove = e => {
+    if (!start) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) moved = true;
+    if (!moved) return;
+    pos = { x: e.clientX - start.dx, y: e.clientY - start.dy };
+    place(pos.x, pos.y);
+  };
+  btn.onpointerup = btn.onpointercancel = () => {
+    start = null;
+    if (moved) try { localStorage.setItem('gb-pos', JSON.stringify(pos)); } catch {}
+  };
+  btn.onclick = e => {
+    if (moved && e.detail) { moved = false; return; }
+    show(box.style.display !== 'flex');
+    if (log.children.length) return;
+    say('Salam, mən sənin EduBələdçinəm! Nə axtarırsan? Mövzu, sinif və ya bölmə yaz.');
+    chips([...sections.map(s => [s[0], () => go(s[1])]), ['📉 Zəif nəticələrim', weak]]);
+  };
+  el('gb-x').onclick = () => show(false);
+  el('gb-form').onsubmit = e => {
+    e.preventDefault();
+    const v = el('gb-in').value.trim();
+    if (!v) return;
+    el('gb-in').value = ''; say(v, true); search(v);
+  };
+  const shown = id => el(id) && el(id).getClientRects().length > 0;
+  setInterval(() => {
+    const ok = !!profile && shown('dashboard-wrapper') && !shown('exam-screen');
+    btn.hidden = !ok; if (!ok) show(false);
+    if (!profile) log.textContent = '';
+  }, 700);
 })();
 </script>
 </body>
