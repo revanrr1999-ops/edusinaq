@@ -3676,6 +3676,7 @@ setInterval(() => {
   if (me) startGameScoreListener();
   if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
   if (me && profile && (tab === 'exams' || tab === 'games')) renderPanel(true);
+  if (me && tab === 'dim' && !azEdit && (!azGame || azGame.i >= azGame.n)) renderDimPanel();
 }, 1000);
 
 function startGameScoreListener() {
@@ -3688,6 +3689,7 @@ function startGameScoreListener() {
     syncExamScores();
     if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
+    if (tab === 'dim' && !azEdit && (!azGame || azGame.i >= azGame.n)) renderDimPanel();
   }, () => {
     try { gameScores = JSON.parse(localStorage.getItem('edusinaq_game_scores') || '[]'); } catch { gameScores = []; }
     if ($('weekly-leaderboard-modal')) renderWeeklyLeaderboardModal();
@@ -7012,6 +7014,22 @@ function azSvg(items, target, color, onTap) {
   return `<svg viewBox="${x} ${y} ${w} ${h}" ${onTap ? 'onclick="azTap(event)"' : ''} style="width:100%;background:#d8ebf2;border-radius:16px">${base}${mark}</svg>
     <div class="flex justify-end gap-2"><button type="button" class="btn soft !py-1 !px-4" onclick="azZoomBy(1 / 1.6)">−</button><button type="button" class="btn soft !py-1 !px-4" onclick="azZoomBy(1.6)">+</button></div>`;
 }
+// Xəritə oyununun günlük reytinqi (artıq yüklənmiş xallardan, əlavə oxuma yoxdur)
+function azRatingTable() {
+  const by = {};
+  gameScores.filter(g => g.mode === 'map' && g.studentId && getDocTimeMs(g) >= weekStart()).forEach(g => {
+    const u = by[g.studentId] ||= { id: g.studentId, name: g.studentName || 'Şagird', grade: g.studentGrade || '', total: 0 };
+    u.total += Number(g.score) || 0;
+  });
+  const all = Object.values(by).sort((a, b) => b.total - a.total), mine = all.findIndex(u => u.id === me?.uid);
+  const row = (u, i) => `<div class="flex justify-between gap-2 py-1.5 px-2 rounded-lg ${u.id === me?.uid ? 'bg-emerald-100 font-extrabold' : ''}">
+    <span class="truncate">${['🥇', '🥈', '🥉'][i] || i + 1 + '.'} ${esc(u.name)} ${u.grade ? `(${esc(u.grade)})` : ''}</span><b class="shrink-0">${u.total} bal</b></div>`;
+  return `<div class="text-left text-sm rounded-2xl border border-slate-200 p-3">
+    <div class="font-extrabold mb-1">🏆 Günün xəritə reytinqi</div>
+    <div class="rounded-xl bg-amber-100 text-amber-900 text-xs font-bold px-3 py-2 mb-2 tabular-nums">⏳ Sıfırlanmaya: <span class="week-countdown">${weekLeftText()}</span></div>
+    ${all.slice(0, 10).map(row).join('') || '<p class="text-slate-500">Bu gün hələ nəticə yoxdur.</p>'}
+    ${mine >= 10 ? row(all[mine], mine) : ''}</div>`;
+}
 function azZoomBy(f) {
   const name = $('az-name')?.value;
   azZoom = Math.min(8, Math.max(1, azZoom * f)); renderDimPanel();
@@ -7034,6 +7052,7 @@ function azPick(i) {
 function azNext() {
   azGame.i++; azGame.picked = null; azGame.options = null;
   if (azGame.i >= azGame.n && azGame.correct > azBest(azGame.n)) { try { localStorage.setItem('azmap_' + azCat + azGame.n, azGame.correct); } catch {} }
+  if (azGame.i === azGame.n) recordGameScore('map', azGame.correct * 100); // hər düzgün cavab 100 bal
   renderDimPanel();
 }
 // ----- adminin öz xəritə başlıqları -----
@@ -7125,6 +7144,7 @@ renderDimPanel = function () {
       ${azGame ? `<div class="text-2xl font-black text-teal-700 text-center">Nəticə: ${azGame.correct} / ${azGame.n}</div>` : ''}
       ${list.length < 4 ? '<p class="text-sm text-slate-500 text-center">Oyun üçün ən azı 4 obyekt lazımdır.</p>'
         : [...new Set([Math.min(10, list.length), Math.min(25, list.length), list.length])].map(n => `<button type="button" class="btn green w-full" onclick="azStart(${n})">${n} sual${azBest(n) ? ` · rekord: ${azBest(n)}` : ''}</button>`).join('')}
+      ${azRatingTable()}
       ${isAdmin ? azCatAdmin() : ''}
       ${isAdmin ? `<details><summary class="font-bold text-sm">⚙️ Admin: əlavə et və düzəliş et (${list.length})</summary>
         <button type="button" class="btn soft w-full my-2" onclick="azAdmin('')">➕ Yeni obyekt</button>
