@@ -289,6 +289,10 @@ const MEDIA_URL = `${SUPABASE_URL}/functions/v1/edusinaq-media`;
 
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth(), db = firebase.firestore();
+// Offline yaddaş: oxunan məlumat cihazda qalır (digər sorğulardan əvvəl çağırılmalıdır)
+db.enablePersistence({ synchronizeTabs: true }).catch(e => console.warn('Offline yaddaş işləmədi:', e.code));
+// Səhifə internetsiz açılsın deyə service worker hamı üçün qoşulur
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./firebase-messaging-sw.js').catch(e => console.warn('Offline keş işləmədi:', e));
 
 let me = null, profile = null;
 const KONSPEKTLER = [{"id": "konspekt1", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Coğrafiya elminin inkişafı", "content": "• Əl-Biruni Şərqdə ilk qlobusu hazırlayıb.\n• Vasko da Qama (1498) Hindistana dəniz yolunu açıb.\n• Magellanın ekspedisiyası (1519–1522) ilk dünya səyahətidir; onu Elkano başa çatdırıb. Yerin kürə formasında olduğu sübut edilib.\n• Merkator atlas hazırlayıb.\n• Cənub qütbünə ilk olaraq Amundsen (1911), sonra Skott (1912) çatıb.\n• Dokuçayev torpaq coğrafiyasının əsasını qoyub."}, {"id": "konspekt2", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Coğrafiyanın sahələri və metodları", "content": "• İki əsas qol: fiziki (təbiət) və iqtisadi (əhali, təsərrüfat) coğrafiya.\n• Vəzifələri: təsvir, izah, proqnoz, layihələşdirmə, idarəetmə.\n• Ənənəvi metodlar: müqayisə, kartoqrafik, tarixi, çöl tədqiqatı.\n• Müasir metodlar: riyazi-statistik, CİS, modelləşdirmə, proqnozlaşdırma, aerokosmik."}, {"id": "konspekt3", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Miqyas, plan və qlobus", "content": "• Miqyas növləri: ədədi, izahlı (adlı), xətti. Məxrəc böyüdükcə miqyas kiçilir.\n• Həqiqi məsafə = xəritədəki məsafə × miqyas. Məsələn, 1:200 000 xəritədə 5 sm = 10 km.\n• Həqiqi sahə = xəritədəki sahə × miqyasın kvadratı.\n• Planda Yerin əyriliyi nəzərə alınmır, meridian və paralel çəkilmir.\n• Qlobus Yerin kiçildilmiş, təhrifsiz modelidir.\n• Şərti işarələr: sahəvi, xətti, miqyassız."}, {"id": "konspekt4", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Azimut, horizontallar, koordinatlar", "content": "• Azimut şimaldan saat əqrəbi istiqamətində ölçülür. Geri azimut: 180°-dən kiçikdirsə +180°, böyükdürsə −180°.\n• Horizontal eyni mütləq hündürlüklü nöqtələri birləşdirir. Sıx horizontallar dik yamacı göstərir.\n• Berqştrix yamacın enmə istiqamətini göstərir.\n• Coğrafi enlik 0–90°, uzunluq 0–180°.\n• 1° meridian qövsü təxminən 111 km-dir."}, {"id": "konspekt5", "builtin": true, "subject": "Coğrafiya", "grade": "Abituriyent", "title": "Proyeksiyalar, təsvir üsulları, xəritə növləri", "content": "• Təhriflər: sahə, forma, uzunluq, bucaq.\n• Proyeksiyalar: silindrik (dünya, ekvatorboyu), konus (mülayim enliklər), azimutal (qütblər), çoxüzlü (topoqrafik xəritələr).\n• Təsvir üsulları: keyfiyyət fonu, hərəkət xətləri, izoxətlər, işarələr, areal, nöqtələr, kartoqram.\n• Generalizasiya: obyektlərin seçilib ümumiləşdirilməsi.\n• Xəritələr əhatəsinə, məzmununa və miqyasına görə təsnif edilir."}];
@@ -4662,6 +4666,60 @@ function examMistakeStats(examId) {
   return { attempts: mine.length, wrongCount, hasMistakes: wrongCount > 0 };
 }
 
+// ---------- Səhvlərimi təkrar et (artıq yüklənmiş məlumatdan, əlavə oxuma yoxdur) ----------
+let redo = null;
+const redoKey = () => 'redo_' + me.uid;
+function redoLearned() { try { return new Set(JSON.parse(localStorage.getItem(redoKey()) || '[]')); } catch { return new Set(); } }
+function redoList(subject = '') {
+  const done = redoLearned(), list = [];
+  exams.filter(x => !subject || normText(x.subject) === normText(subject)).forEach(x => {
+    const last = results.filter(r => r.studentId === me?.uid && r.examId === x.id).sort((a, b) => getDocTimeMs(b) - getDocTimeMs(a))[0];
+    if (!last) return;
+    (x.questions || []).forEach((q, i) => {
+      const key = `${x.id}:${i}:${last.id}`;
+      if (!isRight(q, (last.answers || {})[i]) && !done.has(key)) list.push({ q, key, title: x.title });
+    });
+  });
+  return list;
+}
+function startRedo(subject = '') {
+  const list = redoList(subject).sort(() => Math.random() - .5).slice(0, 10);
+  if (!list.length) return toast('Təkrar ediləcək səhv sual yoxdur. 👏', 'success');
+  redo = { list, pos: 0, right: 0, subject };
+  sheet('🔁 Səhvlərimi təkrar et', '<div id="redo-box" class="space-y-2"></div>');
+  showRedo();
+}
+function showRedo() {
+  const box = $('redo-box'), { q, title } = redo.list[redo.pos];
+  box.innerHTML = `<p class="text-xs font-bold text-slate-500">${redo.pos + 1} / ${redo.list.length} · ${esc(title)}</p>
+    <b class="block">${esc(q.text)}</b>${questionImage(q)}
+    ${q.type === 'open'
+      ? `<input id="redo-input" class="input" placeholder="Cavabınızı yazın"><button type="button" class="btn soft w-full redo-opt" onclick="answerRedo($('redo-input').value)">Yoxla</button>`
+      : q.options.map((o, k) => `<button type="button" class="btn soft w-full redo-opt" onclick="answerRedo(${k})">${'ABCDE'[k]}) ${esc(o)}</button>`).join('')}
+    <div id="redo-feedback" class="space-y-2"></div>`;
+  loadImages(box);
+}
+function answerRedo(a) {
+  const { q, key } = redo.list[redo.pos];
+  if (q.type === 'open' && !String(a).trim()) return;
+  $('redo-box').querySelectorAll('.redo-opt').forEach(b => b.disabled = true);
+  const ok = isRight(q, a);
+  if (ok) {
+    redo.right++;
+    try { localStorage.setItem(redoKey(), JSON.stringify([...redoLearned().add(key)].slice(-2000))); } catch {}
+  }
+  const answer = q.type === 'open' ? String(q.answer || '').split('|')[0] : `${'ABCDE'[q.correct]}) ${q.options[q.correct]}`;
+  $('redo-feedback').innerHTML = `<p class="font-bold">${ok ? '✅ Düzgündür!' : '❌ Səhvdir. Düzgün cavab: ' + esc(answer)}</p>
+    ${q.explain ? `<div class="text-sm whitespace-pre-line">💡 ${esc(q.explain)}</div>` : ''}
+    <button type="button" class="btn green w-full" onclick="nextRedo()">${redo.pos + 1 < redo.list.length ? 'Növbəti →' : 'Bitir ✓'}</button>`;
+}
+function nextRedo() {
+  if (++redo.pos < redo.list.length) return showRedo();
+  const left = redoList(redo.subject).length;
+  $('redo-box').innerHTML = `<p class="font-bold text-center">${redo.right} / ${redo.list.length} düzgün</p>
+    <p class="text-sm text-center">Təkrar ediləcək sual qaldı: ${left}</p>`;
+}
+
 function findMatchingLessonForExam(exam) {
   const title = normText(exam?.title || '');
   const subj = normText(exam?.subject || '');
@@ -4733,6 +4791,7 @@ function enhanceExamsSection() {
           <button type="button" class="${examScope === 'all' ? 'active' : ''}" onclick="examScope='all'; renderPanel(true)">Bütün suallar</button>
           <button type="button" class="${examScope === 'mistakes' ? 'active' : ''}" onclick="examScope='mistakes'; renderPanel(true)">Səhvlərim</button>
         </div>
+        <button type="button" class="btn green !py-1.5 !px-3 text-xs" onclick="startRedo()">🔁 Səhvləri təkrar et</button>
         <span class="text-xs font-semibold text-slate-500">Mövzular üzrə sınaq və konspektlər</span>
       </div>
       <div class="ed-pill-row">
@@ -5160,6 +5219,7 @@ function renderSubjectExamsPage() {
             <button type="button" class="${examScope === 'all' ? 'active' : ''}" onclick="examScope='all'; renderSubjectExamsPage()">Bütün suallar</button>
             <button type="button" class="${examScope === 'mistakes' ? 'active' : ''}" onclick="examScope='mistakes'; renderSubjectExamsPage()">Səhvlərim</button>
           </div>
+          <button type="button" class="btn green !py-1.5 !px-3 text-xs" onclick="startRedo(subjectFilter)">🔁 Səhvləri təkrar et</button>
           <div class="ed-pill-row">
             <button type="button" class="${examQType === 'all' ? 'active' : ''}" onclick="examQType='all'; renderSubjectExamsPage()">Hamısı</button>
             <button type="button" class="${examQType === 'choice' ? 'active' : ''}" onclick="examQType='choice'; renderSubjectExamsPage()">Qapalı</button>
