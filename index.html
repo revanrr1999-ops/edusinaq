@@ -121,6 +121,12 @@ tailwind.config = {
   #intro .dot { position: absolute; right: 12px; bottom: 12px; width: 20px; height: 20px; border-radius: 50%; background: #22c55e; border: 3px solid #fff; }
   #intro .hat { position: absolute; left: -36px; top: -44px; width: 106px; animation: intro-hat .8s cubic-bezier(.3,1.5,.5,1) .8s both; }
   #intro .name { position: absolute; left: 50%; top: calc(50% + 100px); transform: translateX(-50%); color: #fff; font-weight: 900; font-size: 26px; animation: intro-name .5s ease 1.2s both; }
+  #intro .load { position: absolute; left: 50%; bottom: calc(56px + env(safe-area-inset-bottom)); width: min(260px, 70vw); transform: translateX(-50%); color: #fff; text-align: center; font-weight: 800; font-size: 13px; }
+  #intro .track { position: relative; height: 10px; margin-bottom: 10px; border-radius: 99px; background: rgba(255,255,255,.25); }
+  #intro .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: linear-gradient(90deg, #6ee7b7, #fff); animation: intro-fill 2.1s cubic-bezier(.4,0,.3,1) both; }
+  #intro .fill::after { content: '🎓'; position: absolute; right: -14px; bottom: 6px; font-size: 24px; animation: intro-hop .35s ease-in-out infinite alternate; }
+  @keyframes intro-fill { from { width: 0; } to { width: 100%; } }
+  @keyframes intro-hop { to { transform: translateY(-7px) rotate(12deg); } }
   @keyframes intro-logo { from { transform: scale(.15) rotate(-360deg); opacity: 0; } to { transform: none; opacity: 1; } }
   @keyframes intro-hat { from { transform: translate(-90px, -160px) rotate(-70deg); opacity: 0; } to { transform: rotate(-18deg); opacity: 1; } }
   @keyframes intro-name { from { opacity: 0; margin-top: 16px; } to { opacity: 1; margin-top: 0; } }
@@ -133,6 +139,7 @@ tailwind.config = {
     <svg class="hat" viewBox="0 0 40 32"><path d="M5 25C8 8 20 1 29 6c5 3 6 8 6 13l-6-6 1 12z" fill="#dc2626"/><rect x="2" y="23" width="31" height="7" rx="3.5" fill="#fff"/><circle cx="35" cy="20" r="4.5" fill="#fff"/></svg>
   </div>
   <div class="name">EduSınaq</div>
+  <div class="load"><div class="track"><div class="fill"></div></div>Yüklənir…</div>
 </div>
 <script>
 // papaq yalnız yeni il günlərində (15 dekabr – 10 yanvar); animasiya bitəndə örtük silinir
@@ -354,6 +361,18 @@ function getExamMaxScore(exam) {
 // Reytinq balı: hər səhv qapalı sual öz balının 1/4-ni aparır, boş və açıq suallar aparmır, 0-dan aşağı düşmür
 const wrongCost = (q, a, pts) => q.type !== 'open' && a !== undefined && !isRight(q, a) ? pts / 4 : 0;
 const rankPoints = r => r.rank !== undefined ? Number(r.rank) : getResultScores(r).score;
+
+// Rəsmi nəticə: hər şagirdin hər sınaqdan yalnız İLK işləməsi. Sonrakılar məşqdir.
+const attemptTime = r => r.createdAt?.toMillis?.() ?? (r.createdAt?.seconds ? r.createdAt.seconds * 1000 : r.createdAtMs ?? Infinity); // hələ serverə çatmayan = ən yeni
+function firstAttempts(list) {
+  const first = new Map();
+  list.forEach(r => {
+    const key = r.studentId + '|' + (r.examId || r.resultId || r.id), old = first.get(key);
+    if (!old || attemptTime(r) < attemptTime(old)) first.set(key, r);
+  });
+  const keep = new Set(first.values());
+  return list.filter(r => keep.has(r)); // siyahının sırası dəyişmir
+}
 
 function getResultScores(r) {
   const maxScore = r.maxScore !== undefined ? roundPts(r.maxScore) : (Number(r.total) || 0);
@@ -1097,7 +1116,7 @@ function onSearch(val) {
 }
 
 function statsBanner() {
-  const visibleResults = results.filter(r => profile.role === 'teacher' || r.studentId === me.uid);
+  const visibleResults = firstAttempts(results).filter(r => profile.role === 'teacher' || r.studentId === me.uid);
   const avg = visibleResults.length
     ? Math.round(visibleResults.reduce((s, r) => s + (Number(r.percent) || 0), 0) / visibleResults.length)
     : 0;
@@ -1191,11 +1210,7 @@ function renderPanel(keepFocus = false) {
   }
   else if (tab === 'exams') {
     const myResultsByExam = {};
-    results.filter(r => r.studentId === me.uid).forEach(r => {
-      if (!myResultsByExam[r.examId] || r.percent > myResultsByExam[r.examId].percent) {
-        myResultsByExam[r.examId] = r;
-      }
-    });
+    firstAttempts(results).filter(r => r.studentId === me.uid).forEach(r => { myResultsByExam[r.examId] = r; });
 
     const filtered = exams.filter(x =>
       forMe(x) && (!subjectFilter || x.subject === subjectFilter) && (!searchQuery ||
@@ -1212,7 +1227,7 @@ function renderPanel(keepFocus = false) {
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-xs font-semibold text-slate-500">⏱ ${x.duration} dəq • ❓ ${x.questions?.length || 0} sual • ⭐ ${maxPts} bal</span>
             ${prev && profile.role === 'student'
-              ? `<span class="px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-bold">Ən yaxşı: ${prev.percent}%</span>`
+              ? `<span class="px-2.5 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-bold">İlk nəticə: ${prev.percent}%</span>`
               : ''}
           </div>
           <h3 class="font-extrabold text-lg mt-2">${esc(x.title)}</h3>
@@ -1353,7 +1368,8 @@ function renderPanel(keepFocus = false) {
     `;
   }
   else {
-    const visibleResults = results.filter(r => profile.role === 'teacher' || r.studentId === me.uid);
+    const official = firstAttempts(results), officialIds = new Set(official.map(r => r.id));
+    const visibleResults = profile.role === 'teacher' ? official : results.filter(r => r.studentId === me.uid);
     const ranked = [...visibleResults].sort((a, b) => (Number(b.percent) || 0) - (Number(a.percent) || 0));
 
     p.innerHTML = statsBanner() + `
@@ -1407,6 +1423,7 @@ function renderPanel(keepFocus = false) {
             <article class="result-card">
               <div class="text-xs text-slate-500">${esc(r.dateText || '')}</div>
               <h3 class="font-extrabold text-lg mt-1">${esc(r.examTitle || 'Sınaq')}</h3>
+              <div class="text-xs font-bold ${officialIds.has(r.id) ? 'text-green-700' : 'text-slate-500'}">${officialIds.has(r.id) ? '✅ Rəsmi nəticə (ilk cəhd)' : 'Məşq cəhdi · hesablanmır'}</div>
               <div class="result-score">
                 <div class="text-xs opacity-90">Sınaq nəticəsi</div>
                 <div class="flex items-baseline gap-3">
@@ -2070,6 +2087,7 @@ function showExamResult(correct, total, percent, score, maxScore, resultId = nul
           <div class="rounded-2xl bg-amber-50 p-3"><div class="text-amber-600 text-lg">★</div><b class="text-lg">${score}/${maxScore}</b><p class="text-[11px] text-slate-500">Bal</p></div>
           <div class="rounded-2xl bg-blue-50 p-3"><div class="text-blue-600 text-lg">▥</div><b class="text-lg">${percent}%</b><p class="text-[11px] text-slate-500">Nəticə</p></div>
         </div>
+        ${results.some(r => r.id !== resultId && r.studentId === me.uid && r.examId === examDoc?.id) ? '<p class="text-sm font-bold text-amber-700 mt-3">Bu, məşq cəhdidir: müəllimə və reytinqə yalnız ilk nəticən gedir.</p>' : ''}
         <p class="text-xs text-slate-500 mt-3">Səhv qapalı cavablar reytinq balını azaldır, sınaq nəticən dəyişmir.</p>
         <div class="rounded-2xl bg-green-50 border border-green-100 text-green-800 p-4 mt-5 font-semibold text-sm">${esc(msg)}</div>
         <div class="space-y-2 mt-5">
@@ -2157,7 +2175,7 @@ async function clearAllResults() {
 
 function exportResultsCSV() {
   const rows = [['Şagird', 'Sinif', 'Sınaq', 'Düzgün', 'Ümumi', 'Bal', 'Maksimum Bal', 'Faiz (%)', 'Tarix']];
-  results.forEach(r => {
+  firstAttempts(results).forEach(r => {
     const { score, maxScore } = getResultScores(r);
     rows.push([
       r.studentName || '',
@@ -2364,7 +2382,7 @@ const CABINET_FIELDS = [['name','Ad və soyad'],['grade','Sinif'],['school','Mə
 function openCabinet() {
   if (!profile) return;
   const teacher = profile.role === 'teacher';
-  const list = results.filter(r => teacher || r.studentId === me.uid);
+  const list = firstAttempts(results).filter(r => teacher || r.studentId === me.uid);
   const avg = list.length ? Math.round(list.reduce((s, r) => s + (Number(r.percent) || 0), 0) / list.length) : 0;
   const top = `<img id="cab-photo" alt="Profil şəkli" src="${esc(profile.photo || '')}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;background:#e2e8f0;margin:0 auto">
     <label class="block text-sm font-bold">Profil şəkli<input type="file" accept="image/*" class="input" onchange="savePhoto(this)"></label>
@@ -2393,7 +2411,7 @@ function cabDashboard() {
   const g = gameState(), st = gameStats(), mine = results.filter(r => r.studentId === me.uid), goal = cabGoal();
   const today = mine.filter(r => getDocTimeMs(r) && dayKey(new Date(getDocTimeMs(r))) === dayKey()).reduce((n, r) => n + Object.keys(r.answers || {}).length, 0);
   const wrong = redoList().length, pct = Math.min(100, Math.round(today / goal * 100));
-  const avg = mine.length ? Math.round(mine.reduce((n, r) => n + (Number(r.percent) || 0), 0) / mine.length) : 0;
+  const official = firstAttempts(mine), avg = official.length ? Math.round(official.reduce((n, r) => n + (Number(r.percent) || 0), 0) / official.length) : 0;
   const mapRight = Math.floor(gameScores.filter(v => v.studentId === me.uid && v.mode === 'map').reduce((n, v) => n + (Number(v.score) || 0), 0) / 10);
   const stat = (n, label, color) => `<div class="rounded-2xl p-3 text-white" style="background:linear-gradient(135deg,${color})"><div class="text-2xl font-black">${n}</div><div class="text-xs">${label}</div></div>`;
   const card = (icon, title, sub, code) => `<button type="button" onclick="cabGo(this, () => ${code})" class="rounded-2xl border border-slate-200 p-3 text-left active:scale-95 transition"><div class="text-2xl">${icon}</div><div class="font-extrabold text-sm">${title}</div><div class="text-xs text-slate-500">${sub}</div></button>`;
@@ -2489,7 +2507,7 @@ function sheet(title, body) {
       <button type="button" class="btn soft" onclick="this.closest('.sheet').remove()">Bağla</button></div>${body}</div></div>`);
 }
 function showStats(id) {
-  const ex = exams.find(x => x.id === id), list = results.filter(r => r.examId === id);
+  const ex = exams.find(x => x.id === id), list = firstAttempts(results).filter(r => r.examId === id);
   const best = {};
   list.forEach(r => { if (!best[r.studentId] || r.percent > best[r.studentId].percent) best[r.studentId] = r; });
   const top = Object.values(best).sort((a, b) => b.percent - a.percent).slice(0, 10);
@@ -3066,8 +3084,8 @@ function gameStats() {
   const g = gameState(), mine = myResults(), days = new Set(g.days), best = {};
   mine.forEach(r => {
     days.add(dayKey(r.createdAt?.toDate ? r.createdAt.toDate() : new Date()));
-    best[r.examId] = Math.max(best[r.examId] || 0, Number(r.correct) || 0);
   });
+  firstAttempts(mine).forEach(r => best[r.examId] = Number(r.correct) || 0);
   const d = new Date();
   if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1); // bu gün hələ işləməyibsə, seriya qırılmır
   let streak = 0;
@@ -3798,7 +3816,7 @@ function getDocTimeMs(d) {
 function weeklyExamLeaders(limit = 10) {
   const cutoff = weekStart();
   const byStudent = {};
-  const best = new Map(); // şagird + sınaq -> ən yaxşı cəhd
+  const best = new Map(); // şagird + sınaq -> ilk cəhd (sharedExamResults artıq süzüb)
   sharedExamResults().forEach(r => {
     const t = getDocTimeMs(r);
     if ((t && t < cutoff) || !r.studentId) return;
@@ -4601,7 +4619,7 @@ function renderTeacherGradebook() {
   }
 
   if (gbState.view === 'test') {
-    const visibleResults = results.filter(r => r.studentId);
+    const visibleResults = firstAttempts(results).filter(r => r.studentId);
     p.innerHTML = headerBanner + `
       <div class="card overflow-x-auto">
         <h3 class="font-extrabold text-lg mb-3">Test qiymətləndirmə (Sınaq nəticələri)</h3>
@@ -5117,7 +5135,7 @@ const ED_SUBJECT_META = [
 ];
 
 function computeKnowledgeMapStats() {
-  const mine = results.filter(r => profile?.role === 'teacher' || r.studentId === me?.uid);
+  const mine = firstAttempts(results).filter(r => profile?.role === 'teacher' || r.studentId === me?.uid);
   const completedExamIds = new Set(mine.map(r => r.examId).filter(Boolean));
   const totalAreas = Math.max(70, exams.length + lessons.length);
   const completedAreas = Math.min(totalAreas, completedExamIds.size);
@@ -5168,7 +5186,7 @@ function openKnowledgeMapModal() {
   const st = computeKnowledgeMapStats();
   const bySubj = ED_SUBJECT_META.map(m => {
     const subExams = exams.filter(x => x.subject === m.name);
-    const subRes = results.filter(r => (profile?.role === 'teacher' || r.studentId === me?.uid) &&
+    const subRes = firstAttempts(results).filter(r => (profile?.role === 'teacher' || r.studentId === me?.uid) &&
       subExams.some(ex => ex.id === r.examId));
     const avg = subRes.length
       ? Math.round(subRes.reduce((s, r) => s + (Number(r.percent) || 0), 0) / subRes.length)
@@ -5245,11 +5263,7 @@ function renderSubjectExamsPage() {
   );
 
   const myResultsByExam = {};
-  results.filter(r => r.studentId === me?.uid).forEach(r => {
-    if (!myResultsByExam[r.examId] || r.percent > myResultsByExam[r.examId].percent) {
-      myResultsByExam[r.examId] = r;
-    }
-  });
+  firstAttempts(results).filter(r => r.studentId === me?.uid).forEach(r => { myResultsByExam[r.examId] = r; });
 
   const meta = (typeof ED_SUBJECT_META !== 'undefined' ? ED_SUBJECT_META : []).find(m => normSubj(m.name) === normSubj(subjectFilter))
     || { name: subjectFilter, icon: '📘', color: '#4f46e5' };
@@ -5804,10 +5818,22 @@ collectQuestionsFromBuilder = function () {
 let scoresReady = false;
 const sharedTried = new Set();
 
+// Admin saytı açanda reytinqdəki təkrar cəhd xalları silinir (nəticələrin özü tarixçədə qalır)
+const removedRepeats = new Set();
+function removeRepeatScores() {
+  const official = new Set(firstAttempts(results).map(r => r.id));
+  const repeats = new Set(results.filter(r => !official.has(r.id)).map(r => r.id));
+  gameScores.filter(g => g.mode === 'exam' && repeats.has(g.resultId) && !removedRepeats.has(g.resultId)).forEach(g => {
+    removedRepeats.add(g.resultId);
+    db.collection('game_scores').doc('exam_' + g.resultId).delete().catch(e => console.warn('Təkrar xal silinmədi:', e));
+  });
+}
+
 function syncExamScores() {
+  if (scoresReady && me && isAdmin) removeRepeatScores();
   if (!scoresReady || !me || profile?.role !== 'student') return;
   const have = new Set(gameScores.map(g => g.resultId).filter(Boolean));
-  results.forEach(r => {
+  firstAttempts(results).forEach(r => {
     const t = getDocTimeMs(r), { score } = getResultScores(r);
     if (r.studentId !== me.uid || have.has(r.id) || sharedTried.has(r.id) || !(score > 0)) return;
     if (t && t < weekStart()) return;
@@ -5823,7 +5849,7 @@ function sharedExamResults() {
   const all = new Map();
   gameScores.filter(g => g.mode === 'exam').forEach(g => all.set(g.resultId, g));
   results.forEach(r => all.set(r.id, r));
-  return [...all.values()];
+  return firstAttempts([...all.values()]);
 }
 
 // ---------- Oyun: Xəritədə tap ----------
@@ -6228,7 +6254,7 @@ renderPanel = function(keepFocus = false) {
 // ---------- 1. Zəif mövzular ----------
 function weakTopics() {
   const student = profile.role === 'student', latest = new Map();
-  [...results].sort((a, b) => getDocTimeMs(a) - getDocTimeMs(b)).forEach(r => {
+  (student ? [...results] : firstAttempts(results)).sort((a, b) => getDocTimeMs(a) - getDocTimeMs(b)).forEach(r => {
     if (!student || r.studentId === me.uid) latest.set(r.studentId + '|' + r.examId, r);
   });
   const stats = {};
@@ -7674,9 +7700,16 @@ function toggleMenu(open) {
 </script>
 <style>
   html, body { overscroll-behavior-y: contain; } /* brauzerin öz "aşağı çək, yenilə" hərəkəti söndürülür */
-  #pull-hint { position: fixed; left: 50%; top: 0; z-index: 200; transform: translate(-50%, -150%); display: flex; align-items: center; gap: 8px;
-    padding: 8px 16px; border-radius: 999px; background: #199f51; color: #fff; font-weight: 800; font-size: 13px; white-space: nowrap; pointer-events: none; }
-  #pull-hint b { display: inline-block; font-size: 18px; }
+  #pull-hint { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 200; transform: translate(-50%, 200%); display: flex; align-items: center; gap: 12px;
+    padding: 8px 20px 8px 8px; border-radius: 999px; background: #fff; color: #1e293b; font-weight: 800; font-size: 13px; white-space: nowrap; pointer-events: none; box-shadow: 0 10px 30px rgba(15,23,42,.25); }
+  #pull-hint b { position: relative; width: 44px; height: 44px; display: grid; place-items: center; }
+  #pull-hint b::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(#2563eb, #22c55e var(--p, 0%), #e2e8f0 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); }
+  #pull-hint i { font-style: normal; font-size: 20px; }
+  #pull-hint.busy b::before { animation: pull-spin .7s linear infinite; }
+  #pull-hint.busy i { animation: pull-hop .5s ease-in-out infinite alternate; }
+  @keyframes pull-spin { to { transform: rotate(360deg); } }
+  @keyframes pull-hop { to { transform: translateY(-5px); } }
 </style>
 <script>
 // Öz yenilənməmiz: yalnız səhifənin ən yuxarısından uzun çəkəndə işləyir, açıq pəncərələrdə işləmir
@@ -7699,14 +7732,14 @@ function toggleMenu(open) {
     if (e.touches.length !== 1 || scrollY > 0) return reset();
     dist = e.touches[0].clientY - startY;
     if (dist < 30) { hint?.remove(); hint = null; return; }
-    if (!hint) { hint = document.createElement('div'); hint.id = 'pull-hint'; hint.innerHTML = '<b>❄️</b><span></span>'; document.body.appendChild(hint); }
+    if (!hint) { hint = document.createElement('div'); hint.id = 'pull-hint'; hint.innerHTML = '<b><i>🎓</i></b><span></span>'; document.body.appendChild(hint); }
     const p = Math.min(1, dist / NEED);
-    hint.style.transform = `translate(-50%, ${-150 + p * 250}%)`;
-    hint.firstChild.style.transform = `rotate(${dist * 2}deg)`;
+    hint.style.transform = `translate(-50%, ${(1 - p) * 200}%)`;
+    hint.firstChild.style.setProperty('--p', (hint.classList.contains('busy') ? 70 : p * 100) + '%');
     hint.lastChild.textContent = p === 1 ? 'Burax, yenilənsin' : 'Yeniləmək üçün çək';
   }, { passive: true });
   addEventListener('touchend', () => {
-    if (startY !== null && dist >= NEED && hint) { hint.lastChild.textContent = 'Yenilənir…'; startY = null; return location.reload(); }
+    if (startY !== null && dist >= NEED && hint) { hint.lastChild.textContent = 'Yenilənir…'; hint.classList.add('busy'); hint.firstChild.style.setProperty('--p', '70%'); startY = null; return location.reload(); }
     reset();
   });
   addEventListener('touchcancel', reset);
