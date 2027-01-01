@@ -3846,15 +3846,16 @@ function openWeeklyLeaderboard(kind = 'exams') {
         <div class="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
           <div>
             <h3 class="font-extrabold text-lg">🏅 Günlük İlk 10-luq</h3>
-            <p class="text-xs text-slate-500">Hər bazar ertəsi sıfırlanır</p>
+            <p class="text-xs text-slate-500">Hər gün sıfırlanır</p>
           </div>
           <button type="button" onclick="$('weekly-leaderboard-modal').remove()" class="btn soft !py-1.5 !px-3">Bağla</button>
         </div>
         <div class="px-4 pt-3">
           <div class="rounded-xl bg-amber-100 text-amber-900 text-xs font-bold text-center px-3 py-2 mb-2 tabular-nums">⏳ Sıfırlanmaya: <span class="week-countdown">${weekLeftText()}</span></div>
-          <div class="grid grid-cols-2 p-1 rounded-2xl bg-slate-100">
+          <div class="grid grid-cols-3 p-1 rounded-2xl bg-slate-100">
             <button type="button" id="wl-tab-exams" onclick="activeWeeklyKind='exams';renderWeeklyLeaderboardModal()" class="py-2 rounded-xl text-xs font-extrabold">📝 Sınaqlar</button>
             <button type="button" id="wl-tab-games" onclick="activeWeeklyKind='games';renderWeeklyLeaderboardModal()" class="py-2 rounded-xl text-xs font-extrabold">🎮 Oyunlar</button>
+            <button type="button" id="wl-tab-map" onclick="activeWeeklyKind='map';renderWeeklyLeaderboardModal()" class="py-2 rounded-xl text-xs font-extrabold">🗺️ Xəritə</button>
           </div>
         </div>
         <div id="weekly-leaderboard-body" class="p-4 overflow-y-auto space-y-2"></div>
@@ -3864,20 +3865,24 @@ function openWeeklyLeaderboard(kind = 'exams') {
 }
 
 function renderWeeklyLeaderboardModal() {
-  const isExam = activeWeeklyKind === 'exams';
+  const isExam = activeWeeklyKind === 'exams', isMap = activeWeeklyKind === 'map';
   const tabE = $('wl-tab-exams'), tabG = $('wl-tab-games');
   if (tabE && tabG) {
     tabE.className = 'py-2 rounded-xl text-xs font-extrabold ' + (isExam ? 'bg-white shadow-sm text-emerald-700' : 'text-slate-500');
-    tabG.className = 'py-2 rounded-xl text-xs font-extrabold ' + (!isExam ? 'bg-white shadow-sm text-indigo-700' : 'text-slate-500');
+    tabG.className = 'py-2 rounded-xl text-xs font-extrabold ' + (activeWeeklyKind === 'games' ? 'bg-white shadow-sm text-indigo-700' : 'text-slate-500');
   }
-  const list = isExam ? weeklyExamLeaders(10) : weeklyGameLeaders(10);
+  const tabM = $('wl-tab-map');
+  if (tabM) tabM.className = 'py-2 rounded-xl text-xs font-extrabold ' + (isMap ? 'bg-white shadow-sm text-amber-700' : 'text-slate-500');
+  const list = isMap
+    ? mapLeaders().slice(0, 10).map(u => ({ studentId: u.id, studentName: u.name, studentGrade: u.grade, total: u.total }))
+    : isExam ? weeklyExamLeaders(10) : weeklyGameLeaders(10);
   const body = $('weekly-leaderboard-body');
   if (!body) return;
   if (!list.length) {
     body.innerHTML = '<div class="text-center text-sm text-slate-500 py-8">Bu gün hələ nəticə yoxdur.</div>';
     return;
   }
-  const adminToolbar = isAdmin ? `
+  const adminToolbar = isAdmin && !isMap ? `
     <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-2 border-b border-slate-100">
       <span class="text-xs font-bold text-slate-500">Admin idarəetməsi</span>
       <button type="button" onclick="${isExam ? 'deleteWeeklyExamResults()' : 'clearWeeklyGameScores()'}" class="btn danger !py-1.5 !px-3 text-xs">🗑 Günlük ${isExam ? 'sınaq' : 'oyun'} xallarını sıfırla</button>
@@ -3885,7 +3890,7 @@ function renderWeeklyLeaderboardModal() {
 
   body.innerHTML = adminToolbar + list.map((u, i) => {
     const isMe = me && u.studentId === me.uid;
-    const delBtn = isAdmin
+    const delBtn = isAdmin && !isMap
       ? `<button type="button" data-uid="${esc(u.studentId)}" data-name="${esc(u.studentName)}" onclick="${isExam ? 'deleteWeeklyExamResults' : 'deleteStudentWeeklyGameScores'}(this.dataset.uid, this.dataset.name)" class="btn danger !py-1 !px-2.5 text-xs">Sil</button>`
       : '';
     return `
@@ -3894,12 +3899,12 @@ function renderWeeklyLeaderboardModal() {
           <div class="w-8 text-center font-black text-base">${medalFor(i)}</div>
           <div class="min-w-0">
             <div class="font-extrabold text-sm text-slate-900 truncate">${esc(u.studentName)} ${isMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-600 text-white ml-1">Sən</span>' : ''}</div>
-            <div class="text-xs text-slate-500">${esc(u.studentGrade || 'Şagird')} • ${isExam ? `${u.count} sınaq · ort. ${u.avgPercent}%` : `${u.plays} oyun`}</div>
+            <div class="text-xs text-slate-500">${esc(u.studentGrade || 'Şagird')} ${isMap ? '' : '• ' + (isExam ? `${u.count} sınaq · ort. ${u.avgPercent}%` : `${u.plays} oyun`)}</div>
           </div>
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <div class="text-right">
-            <div class="font-black text-sm ${isExam ? 'text-emerald-700' : 'text-indigo-700'}">${isExam ? `${u.totalScore} bal` : `${u.bestScore} xal`}</div>
+            <div class="font-black text-sm ${isExam ? 'text-emerald-700' : 'text-indigo-700'}">${isMap ? `${u.total} bal` : isExam ? `${u.totalScore} bal` : `${u.bestScore} xal`}</div>
           </div>
           ${delBtn}
         </div>
@@ -7015,13 +7020,16 @@ function azSvg(items, target, color, onTap) {
     <div class="flex justify-end gap-2"><button type="button" class="btn soft !py-1 !px-4" onclick="azZoomBy(1 / 1.6)">−</button><button type="button" class="btn soft !py-1 !px-4" onclick="azZoomBy(1.6)">+</button></div>`;
 }
 // Xəritə oyununun günlük reytinqi (artıq yüklənmiş xallardan, əlavə oxuma yoxdur)
-function azRatingTable() {
+function mapLeaders() {
   const by = {};
   gameScores.filter(g => g.mode === 'map' && g.studentId && getDocTimeMs(g) >= weekStart()).forEach(g => {
     const u = by[g.studentId] ||= { id: g.studentId, name: g.studentName || 'Şagird', grade: g.studentGrade || '', total: 0 };
     u.total += Number(g.score) || 0;
   });
-  const all = Object.values(by).sort((a, b) => b.total - a.total), mine = all.findIndex(u => u.id === me?.uid);
+  return Object.values(by).sort((a, b) => b.total - a.total);
+}
+function azRatingTable() {
+  const all = mapLeaders(), mine = all.findIndex(u => u.id === me?.uid);
   const row = (u, i) => `<div class="flex justify-between gap-2 py-1.5 px-2 rounded-lg ${u.id === me?.uid ? 'bg-emerald-100 font-extrabold' : ''}">
     <span class="truncate">${['🥇', '🥈', '🥉'][i] || i + 1 + '.'} ${esc(u.name)} ${u.grade ? `(${esc(u.grade)})` : ''}</span><b class="shrink-0">${u.total} bal</b></div>`;
   return `<div class="text-left text-sm rounded-2xl border border-slate-200 p-3">
