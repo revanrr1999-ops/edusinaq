@@ -7048,9 +7048,28 @@ function azPick(i) {
   if (right) azGame.correct++;
   playTap(right ? [523, 659, 784] : [330, 262]);
   renderDimPanel();
+  if (!right) azAutoNext();
 }
+// ----- hər suala vaxt -----
+const AZ_SECONDS = 35;
+const azLeft = () => Math.max(0, Math.ceil((azGame.until - Date.now()) / 1000));
+// səhv cavabda və vaxt bitəndə düzgün cavab göstərilir, sonra özü növbəti suala keçir
+function azAutoNext() {
+  const game = azGame, i = game.i;
+  setTimeout(() => { if (azGame === game && game.i === i && game.picked !== null && tab === 'dim') azNext(); }, 4000);
+}
+setInterval(() => {
+  if (tab !== 'dim' || azEdit || !azGame || azGame.i >= azGame.n || azGame.picked !== null || !azGame.until) return;
+  const left = azLeft(), el = $('az-timer');
+  if (el) el.textContent = `⏱ ${left} san`;
+  if (left) return;
+  azGame.picked = 'timeout';
+  playTap([330, 262]);
+  renderDimPanel();
+  azAutoNext();
+}, 250);
 function azNext() {
-  azGame.i++; azGame.picked = null; azGame.options = null;
+  azGame.i++; azGame.picked = null; azGame.options = null; azGame.until = null;
   if (azGame.i >= azGame.n && azGame.correct > azBest(azGame.n)) { try { localStorage.setItem('azmap_' + azCat + azGame.n, azGame.correct); } catch {} }
   if (azGame.i === azGame.n) recordGameScore('map', azGame.correct * 100); // hər düzgün cavab 100 bal
   renderDimPanel();
@@ -7151,12 +7170,14 @@ renderDimPanel = function () {
         <div style="max-height:280px;overflow:auto" class="space-y-1">${list.map(v => `<button type="button" class="btn soft w-full" data-id="${esc(v.id)}" onclick="azAdmin(this.dataset.id)">✏️ ${esc(v.name)}</button>`).join('')}</div></details>` : ''}`);
   }
   const target = azGame.order[azGame.i], done = azGame.picked !== null, right = azGame.picked === target;
+  azGame.until ||= Date.now() + AZ_SECONDS * 1000;
   if (!azGame.options) azGame.options = azShuffle([target, ...azShuffle(azGame.list.filter(v => v.id !== target.id)).slice(0, 5)]);
   box(`<div class="flex justify-between items-center text-sm font-extrabold">
       <button type="button" class="btn soft !py-1 !px-3" onclick="azGame = null; renderDimPanel()">←</button>
       <span class="text-teal-700">Düzgün: ${azGame.correct}</span><span>Sual: ${azGame.i + 1} / ${azGame.n}</span></div>
+    ${done ? '' : `<div id="az-timer" class="text-center font-black text-lg tabular-nums">⏱ ${azLeft()} san</div>`}
     ${azSvg(azGame.list, target, done ? (right ? '#16a34a' : '#dc2626') : '#ea580c')}
-    <div class="text-center text-sm font-bold text-slate-500">${done ? (right ? '✅ Düzgündür!' : `❌ Düzgün cavab: ${esc(target.name)}`) : AZ_CATS[azCat][1] + ': adını seçin'}</div>
+    <div class="text-center text-sm font-bold text-slate-500">${done ? (right ? '✅ Düzgündür!' : `${azGame.picked === 'timeout' ? '⏰ Vaxt bitdi!' : '❌'} Düzgün cavab: ${esc(target.name)}`) : AZ_CATS[azCat][1] + ': adını seçin'}</div>
     <div class="grid grid-cols-2 gap-2">${azGame.options.map((v, i) => `<button type="button" class="btn soft" ${done ? 'disabled' : ''} style="${done && v === target ? 'background:#bbf7d0' : done && v === azGame.picked ? 'background:#fecaca' : ''}" onclick="azPick(${i})">${esc(v.name)}</button>`).join('')}</div>
     ${done ? `<button type="button" class="btn green w-full" onclick="azNext()">${azGame.i + 1 < azGame.n ? 'Növbəti' : 'Nəticəyə bax'}</button>` : ''}`);
 };
