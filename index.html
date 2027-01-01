@@ -3766,7 +3766,7 @@ function weeklyExamLeaders(limit = 10) {
 function weeklyGameLeaders(limit = 10) {
   const cutoff = weekStart();
   const byStudent = {};
-  gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge').forEach(g => {
+  gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge' && g.mode !== 'map').forEach(g => {
     const t = getDocTimeMs(g);
     if (t && t < cutoff) return;
     if (!g.studentId) return;
@@ -3927,13 +3927,13 @@ async function deleteStudentWeeklyGameScores(studentId, studentName) {
   if (!await askConfirm(`"${studentName}" adlı şagirdin günlük oyun xalları silinsin?`, { title: 'Xallar silinsin?', okText: 'Sil', danger: true })) return;
   try {
     const snap = await db.collection('game_scores').where('studentId', '==', studentId).get();
-    const docs = snap.docs.filter(d => d.data().mode !== 'exam' && getDocTimeMs(d.data()) >= weekStart());
+    const docs = snap.docs.filter(d => d.data().mode !== 'exam' && d.data().mode !== 'map' && getDocTimeMs(d.data()) >= weekStart());
     for (let i = 0; i < docs.length; i += 450) {
       const batch = db.batch();
       docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
       await batch.commit();
     }
-    gameScores = gameScores.filter(g => g.studentId !== studentId || g.mode === 'exam');
+    gameScores = gameScores.filter(g => g.studentId !== studentId || g.mode === 'exam' || g.mode === 'map');
     try { localStorage.setItem('edusinaq_game_scores', JSON.stringify(gameScores.slice(0, 100))); } catch {}
     renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
@@ -3980,13 +3980,13 @@ async function clearWeeklyGameScores() {
   if (!await askConfirm('Bütün günlük oyun xalları sıfırlansın? Bu əməliyyat geri qaytarılmır.', { title: 'Oyun xalları sıfırlansın?', okText: 'Sıfırla', danger: true })) return;
   try {
     const snap = await db.collection('game_scores').where('createdAt', '>=', new Date(weekStart())).get();
-    const docs = snap.docs.filter(d => d.data().mode !== 'exam' && getDocTimeMs(d.data()) >= weekStart());
+    const docs = snap.docs.filter(d => d.data().mode !== 'exam' && d.data().mode !== 'map' && getDocTimeMs(d.data()) >= weekStart());
     for (let i = 0; i < docs.length; i += 450) {
       const batch = db.batch();
       docs.slice(i, i + 450).forEach(doc => batch.delete(doc.ref));
       await batch.commit();
     }
-    gameScores = gameScores.filter(g => g.mode === 'exam');
+    gameScores = gameScores.filter(g => g.mode === 'exam' || g.mode === 'map');
     try { localStorage.removeItem('edusinaq_game_scores'); } catch {}
     renderWeeklyLeaderboardModal();
     if (tab === 'exams' || tab === 'games') renderPanel(true);
@@ -5843,7 +5843,7 @@ function classRanking() {
     if (!old || pts > old.pts) best.set(id, { cls, uid: r.studentId, pts });
   };
   sharedExamResults().forEach(r => add(r, 'exam:' + (r.examId || r.resultId || r.id), rankPoints(r) * 10));
-  gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge').forEach(g => add(g, g.mode, Number(g.score) || 0));
+  gameScores.filter(g => g.mode !== 'exam' && g.mode !== 'challenge' && g.mode !== 'map').forEach(g => add(g, g.mode, Number(g.score) || 0));
   const classes = {};
   best.forEach(b => {
     const c = classes[b.cls] ||= { name: b.cls, points: 0, students: new Set() };
@@ -7071,7 +7071,7 @@ setInterval(() => {
 function azNext() {
   azGame.i++; azGame.picked = null; azGame.options = null; azGame.until = null;
   if (azGame.i >= azGame.n && azGame.correct > azBest(azGame.n)) { try { localStorage.setItem('azmap_' + azCat + azGame.n, azGame.correct); } catch {} }
-  if (azGame.i === azGame.n) recordGameScore('map', azGame.correct * 100); // hər düzgün cavab 100 bal
+  if (azGame.i === azGame.n) recordGameScore('map', azGame.correct * 10); // hər düzgün cavab 10 bal
   renderDimPanel();
 }
 // ----- adminin öz xəritə başlıqları -----
