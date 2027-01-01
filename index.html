@@ -2373,13 +2373,80 @@ function openCabinet() {
     <div class="text-sm">🏆 ${teacher ? 'Şagird nəticələri' : 'Verdiyim sınaqlar'}: <b>${list.length}</b> · Orta nəticə: <b>${avg}%</b></div>`;
   const fields = CABINET_FIELDS.filter(([k]) => !(teacher && k === 'grade')).map(([k, label]) => `<label class="block text-sm font-bold">${label}
     <input id="cab-${k}" class="input" value="${esc(profile[k] || '')}"></label>`).join('');
-  sheet('👤 Şəxsi kabinet', `<p class="text-sm text-slate-500">${esc(me.email)}</p>${top}${fields}
+  const head = teacher ? '' : cabDashboard();
+  sheet('👤 Şəxsi kabinet', `${head}<details ${teacher ? 'open' : ''}><summary class="font-extrabold py-2">⚙️ Profil və ayarlar</summary><div class="space-y-3"><p class="text-sm text-slate-500">${esc(me.email)}</p>${top}${fields}
     <button type="button" class="btn soft" onclick="saveCabinet(this)">Yadda saxla</button>
     ${isAdmin ? '<button type="button" class="btn green" onclick="loadSeed(this)">📦 Hazır dərs və sınaqları əlavə et</button>' : ''}
     <button type="button" class="btn soft" onclick="toggleSounds(this)">${soundsOn() ? '🔊 Toxunuş səsləri: açıq' : '🔇 Toxunuş səsləri: bağlı'}</button>
     <button type="button" class="btn soft" onclick="changePassword()">🔑 Şifrəni dəyiş</button>
     <button type="button" class="btn soft" onclick="this.closest('.sheet').remove(); openAbout()">ℹ️ Proqram haqqında</button>
-    <button type="button" class="btn danger" onclick="this.closest('.sheet').remove(); logout()">Çıxış</button>`);
+    <button type="button" class="btn danger" onclick="this.closest('.sheet').remove(); logout()">Çıxış</button></div></details>`);
+}
+// ---------- Kabinet lövhəsi (artıq yüklənmiş məlumatdan, əlavə oxuma yoxdur) ----------
+const cabGoal = () => { try { return Number(localStorage.getItem('goal_' + me.uid)) || 10; } catch { return 10; } };
+function cabSetGoal(v) {
+  try { localStorage.setItem('goal_' + me.uid, Math.min(200, Math.max(1, parseInt(v) || 10))); } catch {}
+  document.querySelector('.sheet')?.remove(); openCabinet();
+}
+function cabGo(btn, fn) { btn.closest('.sheet').remove(); fn(); }
+function cabDashboard() {
+  const g = gameState(), st = gameStats(), mine = results.filter(r => r.studentId === me.uid), goal = cabGoal();
+  const today = mine.filter(r => getDocTimeMs(r) && dayKey(new Date(getDocTimeMs(r))) === dayKey()).reduce((n, r) => n + Object.keys(r.answers || {}).length, 0);
+  const wrong = redoList().length, pct = Math.min(100, Math.round(today / goal * 100));
+  const avg = mine.length ? Math.round(mine.reduce((n, r) => n + (Number(r.percent) || 0), 0) / mine.length) : 0;
+  const mapRight = Math.floor(gameScores.filter(v => v.studentId === me.uid && v.mode === 'map').reduce((n, v) => n + (Number(v.score) || 0), 0) / 10);
+  const stat = (n, label, color) => `<div class="rounded-2xl p-3 text-white" style="background:linear-gradient(135deg,${color})"><div class="text-2xl font-black">${n}</div><div class="text-xs">${label}</div></div>`;
+  const card = (icon, title, sub, code) => `<button type="button" onclick="cabGo(this, () => ${code})" class="rounded-2xl border border-slate-200 p-3 text-left active:scale-95 transition"><div class="text-2xl">${icon}</div><div class="font-extrabold text-sm">${title}</div><div class="text-xs text-slate-500">${sub}</div></button>`;
+  const badges = [['📝', 'İlk sınaq', 'Bir sınaq bitir', mine.length, 1], ['📚', 'Oxucu', '5 mövzu tamamla', g.passed.length, 5], ['🔥', 'Davamlı', '7 gün ardıcıl işlə', st.streak, 7], ['🗺️', 'Xəritə ustası', 'Xəritədə 50 düz cavab', mapRight, 50], ['🎯', 'Coğrafiya eksperti', '3 sınaqda orta 80%', avg >= 80 ? mine.length : 0, 3]];
+  return `<div class="text-center"><div class="font-black text-lg">Salam, ${esc(profile.name || 'Şagird')}! 👋</div><div class="text-xs text-slate-500">⭐ Səviyyə ${st.level} · ${st.xp} XP</div></div>
+    <div class="grid grid-cols-2 gap-2">${stat(today + ' / ' + goal, 'bugünkü cavab', '#7c3aed,#4f46e5')}${stat(g.passed.length, 'tamamlanmış mövzu', '#059669,#0d9488')}${stat(wrong, 'səhv sual', '#e11d48,#db2777')}${stat(st.streak + ' 🔥', 'günlük seriya', '#ea580c,#d97706')}</div>
+    <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-2 bg-indigo-600" style="width:${pct}%"></div></div>
+    <label class="flex items-center justify-between gap-2 text-sm font-bold">Gündəlik hədəf<input type="number" min="1" max="200" class="input" style="width:90px" value="${goal}" onchange="cabSetGoal(this.value)"></label>
+    <div class="grid grid-cols-2 gap-2">${card('🎯', 'Günün sualları', st.done ? 'Bu gün tamamlandı ✓' : 'Qısa məşq', 'startDaily()')}${card('📚', 'Mövzular', 'Oxu və tamamla', "setTab('lessons')")}${card('📝', 'Sınaqlar', mine.length + ' nəticən var', "setTab('exams')")}${card('🔁', 'Səhvlərim', wrong + ' sual', 'startRedo()')}${card('🗺️', 'Xəritə oyunları', 'Yarış və sual-cavab', "setTab('dim')")}${card('🏆', 'Nəticələr', 'Orta ' + avg + '%', "setTab('results')")}${card('🧠', 'Ağıllı təkrar', srsList().length + ' sual bu gün', 'startSrs()')}${card('📊', 'Bilik səviyyəsi', 'Mövzular üzrə faiz', 'openLevels()')}</div>
+    <b class="block">🏅 Nailiyyətlər</b>
+    ${badges.map(([ic, title, sub, have, need]) => `<div class="flex items-center gap-3 rounded-2xl p-2 ${have >= need ? 'bg-amber-50' : 'bg-slate-50'}"><span class="text-2xl ${have >= need ? '' : 'grayscale opacity-50'}">${ic}</span><div class="flex-1"><div class="text-sm font-extrabold">${title}</div><div class="text-xs text-slate-500">${sub}</div></div><b class="text-xs">${have >= need ? '✓' : have + ' / ' + need}</b></div>`).join('')}`;
+}
+// ---------- Ağıllı təkrar: 1, 3, 7, 14, 30 gün ----------
+const SRS_DAYS = [1, 3, 7, 14, 30];
+const srsState = () => { try { return JSON.parse(localStorage.getItem('srs_' + me.uid) || '{}'); } catch { return {}; } };
+const srsSave = v => { try { localStorage.setItem('srs_' + me.uid, JSON.stringify(v)); } catch {} };
+const srsDate = days => { const d = new Date(); d.setDate(d.getDate() + days); return dayKey(d); };
+const myLatest = x => results.filter(r => r.studentId === me.uid && r.examId === x.id).sort((a, b) => getDocTimeMs(b) - getDocTimeMs(a));
+function srsList() {
+  const st = srsState(), list = [];
+  exams.forEach(x => {
+    const last = myLatest(x)[0];
+    (x.questions || []).forEach((q, i) => {
+      const key = x.id + ':' + i;
+      if (!st[key] && last && !isRight(q, (last.answers || {})[i])) st[key] = { step: 0, due: dayKey() };
+      if (st[key] && !st[key].end && st[key].due <= dayKey()) list.push({ q, key, title: x.title });
+    });
+  });
+  srsSave(st);
+  return list;
+}
+// düz cavab fasiləni uzadır, səhv cavab sualı sabaha qaytarır
+function srsAnswer(key, ok) {
+  const st = srsState(), c = st[key] || { step: 0 };
+  if (!ok) st[key] = { step: 0, due: srsDate(1) };
+  else if (c.step >= SRS_DAYS.length) st[key] = { end: true };
+  else st[key] = { step: c.step + 1, due: srsDate(SRS_DAYS[c.step]) };
+  srsSave(st);
+}
+function startSrs() {
+  const list = srsList().slice(0, 10);
+  if (!list.length) return toast('Bu gün təkrar ediləcək sual yoxdur. 👏', 'success');
+  redo = { list, pos: 0, right: 0, srs: true };
+  sheet('🧠 Ağıllı təkrar', '<div id="redo-box" class="space-y-2"></div>');
+  showRedo();
+}
+// ---------- Bilik səviyyəsi: mövzular üzrə faiz və dəyişmə ----------
+function openLevels() {
+  const rows = exams.map(x => { const [a, b] = myLatest(x); return a && { x, now: Math.round(Number(a.percent) || 0), diff: b ? Math.round((Number(a.percent) || 0) - (Number(b.percent) || 0)) : null }; })
+    .filter(Boolean).sort((a, b) => a.now - b.now);
+  sheet('📊 Bilik səviyyəsi', !rows.length ? '<p class="text-sm">Hələ nəticə yoxdur. Bir sınaq işlə.</p>' : `<p class="text-xs text-slate-500">Ən zəif mövzular yuxarıdadır.</p>` + rows.map(({ x, now, diff }) => `<div class="space-y-1">
+    <div class="flex justify-between gap-2 text-sm"><span><b>${esc(x.title)}</b> <span class="text-xs text-slate-500">${esc(x.subject || '')}</span></span><b class="shrink-0">${now}% ${diff ? `<span class="${diff > 0 ? 'text-emerald-600' : 'text-red-600'}">${diff > 0 ? '▲' : '▼'}${Math.abs(diff)}</span>` : ''}</b></div>
+    <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-2" style="width:${now}%;background:${now >= 80 ? '#16a34a' : now >= 50 ? '#d97706' : '#dc2626'}"></div></div></div>`).join(''));
 }
 async function changePassword() {
   try {
@@ -4742,6 +4809,7 @@ function answerRedo(a) {
   if (q.type === 'open' && !String(a).trim()) return;
   $('redo-box').querySelectorAll('.redo-opt').forEach(b => b.disabled = true);
   const ok = isRight(q, a);
+  if (redo.srs) srsAnswer(key, ok);
   if (ok) {
     redo.right++;
     try { localStorage.setItem(redoKey(), JSON.stringify([...redoLearned().add(key)].slice(-2000))); } catch {}
@@ -4753,7 +4821,7 @@ function answerRedo(a) {
 }
 function nextRedo() {
   if (++redo.pos < redo.list.length) return showRedo();
-  const left = redoList(redo.subject).length;
+  const left = redo.srs ? srsList().length : redoList(redo.subject).length;
   $('redo-box').innerHTML = `<p class="font-bold text-center">${redo.right} / ${redo.list.length} düzgün</p>
     <p class="text-sm text-center">Təkrar ediləcək sual qaldı: ${left}</p>`;
 }
