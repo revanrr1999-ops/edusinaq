@@ -5882,19 +5882,76 @@ function nextMapRound() {
     <button type="button" class="btn green w-full" onclick="startMapGame()">Yenidən oyna ↻</button></div>`;
 }
 
-const _renderPanelBeforeMapGame = renderPanel;
-renderPanel = function(keepFocus = false) {
-  _renderPanelBeforeMapGame(keepFocus);
-  if (tab !== 'games' || !profile || $('map-game-card')) return;
-  $('dashboard-panel').querySelector('.grid.sm\\:grid-cols-2')?.insertAdjacentHTML('afterbegin', `
-    <article id="map-game-card" class="card flex flex-col justify-between">
-      <div>
-        <span class="px-2.5 py-1 rounded-full bg-sky-100 text-sky-800 text-[11px] font-bold">🌍 Coğrafiya</span>
-        <h3 class="font-extrabold text-lg mt-3">Xəritədə tap</h3>
-        <p class="text-sm text-slate-600 mt-1">Yerin adı çıxır, sən xəritədə toxunursan. Nə qədər yaxın, o qədər çox xal!</p>
-      </div>
-      <button type="button" onclick="startMapGame()" class="btn green w-full mt-4">Oyuna başla →</button>
-    </article>`);
+</script>
+
+<script>
+// ---------- Oyun: Adadan adaya ----------
+let isle = null;
+const islePool = () => exams.filter(forMe).flatMap(x => x.questions || []).filter(q => q.type !== 'open' && q.text && !q.imagePath && (q.options || []).length > 1);
+function openIsland() {
+  if (islePool().length < 3) return toast('Oyun üçün ən azı 3 test sualı olan sınaq lazımdır.', 'error');
+  sheet('🏝️ Adadan adaya', `<div id="isle-box" class="space-y-3 text-center"><p class="font-bold">Qəhrəmanını seç</p>
+    <div class="grid grid-cols-2 gap-3">${[['🐰', 'Dovşan', '🥕'], ['🐱', 'Pişik', '🐟']].map(([a, n, f]) => `<button type="button" class="rounded-3xl p-4 text-white font-black" style="background:linear-gradient(135deg,#0284c7,#0d9488)" onclick="startIsland('${a}','${f}')"><div class="text-6xl">${a}</div>${n}</button>`).join('')}</div></div>`);
+}
+function startIsland(hero, food) {
+  isle = { hero, food, list: shuffled(islePool()).slice(0, 15), pos: 0, lives: 3, score: 0, combo: 0, busy: false };
+  const n = isle.list.length;
+  $('isle-box').innerHTML = `<div class="flex justify-between font-black text-sm"><span id="isle-lives"></span><span id="isle-score"></span></div>
+    <div class="relative overflow-hidden rounded-3xl" style="height:190px;background:linear-gradient(#bae6fd 0 45%,#0ea5e9 45%,#0369a1)">
+      <div id="isle-world" class="absolute inset-y-0 left-0" style="transition:transform .7s ease">
+        ${Array.from({ length: n + 1 }, (_, i) => `<div class="absolute" style="left:${40 + i * 130}px;bottom:28px;width:84px">
+          <div class="text-center text-2xl" style="height:36px">${i === n ? '🏆' : i ? `<span id="isle-food-${i}">${food}</span>` : '🌴'}</div>
+          <div style="height:30px;border-radius:50%;background:#fde68a;border-top:8px solid #22c55e"></div></div>`).join('')}
+        <div id="isle-hero" class="absolute text-5xl" style="left:54px;bottom:52px;transition:left .7s ease">${hero}</div>
+      </div></div><div id="isle-q" class="space-y-2"></div>`;
+  isleAsk();
+}
+function isleStats() {
+  $('isle-lives').textContent = '❤️'.repeat(isle.lives) + '🤍'.repeat(3 - isle.lives);
+  $('isle-score').textContent = `${isle.food} ${isle.pos} · ${isle.score} xal`;
+}
+function isleAsk() {
+  isleStats(); isle.busy = false;
+  const q = isle.list[isle.pos];
+  $('isle-q').innerHTML = `<p class="text-xs font-bold text-slate-500">${isle.pos + 1} / ${isle.list.length}-ci ada</p><b class="block">${esc(q.text)}</b>
+    ${shuffled(q.options.map((o, k) => [o, k])).map(([o, k]) => `<button type="button" class="btn soft w-full" onclick="isleAnswer(${k})">${esc(o)}</button>`).join('')}`;
+}
+function isleAnswer(k) {
+  if (!isle || isle.busy) return;
+  isle.busy = true;
+  const q = isle.list[isle.pos], ok = isRight(q, k), hero = $('isle-hero');
+  if (ok) {
+    isle.pos++; isle.combo++; isle.score += 10 * Math.min(3, isle.combo);
+    playTap([523, 659, 784]);
+    hero.style.left = (54 + isle.pos * 130) + 'px';
+    hero.animate?.([{ transform: 'translateY(0)' }, { transform: 'translateY(-80px) rotate(-12deg)' }, { transform: 'translateY(0)' }], { duration: 700, easing: 'ease-in-out' });
+    $('isle-world').style.transform = `translateX(-${Math.max(0, isle.pos - 0.5) * 130}px)`;
+    setTimeout(() => { const f = $('isle-food-' + isle?.pos); if (f) f.textContent = '✨'; }, 700);
+    $('isle-q').innerHTML = `<p class="font-black text-emerald-600">Hop! ✅ ${isle.combo > 1 ? 'x' + Math.min(3, isle.combo) + ' bonus' : ''}</p>`;
+    setTimeout(isleNext, 1000);
+  } else {
+    isle.lives--; isle.combo = 0; playTap([330, 262]);
+    hero.animate?.([{ transform: 'translate(0,0)' }, { transform: 'translate(55px,-40px)' }, { transform: 'translate(70px,60px) rotate(100deg)' }, { transform: 'translate(0,0)' }], { duration: 1100 });
+    isle.list.push(isle.list.splice(isle.pos, 1)[0]); // sual sonra yenidən gəlir
+    isleStats();
+    $('isle-q').innerHTML = `<p class="font-black text-red-600">Şapp! 💦 Suya düşdün.</p><p class="text-sm">Düzgün cavab: <b>${esc(q.options[q.correct])}</b></p><button type="button" class="btn green w-full" onclick="isleNext()">Davam et →</button>`;
+  }
+}
+function isleNext() {
+  if (!isle || !$('isle-q')) return;
+  isleStats();
+  if (isle.lives && isle.pos < isle.list.length) return isleAsk();
+  recordGameScore('island', isle.score);
+  $('isle-q').innerHTML = `<div class="text-4xl font-black">${isle.lives ? '🏆 Qələbə!' : '💦 Oyun bitdi'}</div><p class="font-bold">${isle.pos} ada · ${isle.score} xal</p><button type="button" class="btn green w-full" onclick="startIsland(isle.hero, isle.food)">Yenidən oyna ↻</button>`;
+}
+const _renderPanelBeforeIsland = renderPanel;
+renderPanel = function (keepFocus = false) {
+  _renderPanelBeforeIsland(keepFocus);
+  if (tab !== 'games' || !profile || $('isle-card')) return;
+  $('dashboard-panel').querySelector('.grid.sm\\:grid-cols-2')?.insertAdjacentHTML('afterbegin', `<article id="isle-card" class="card text-white" style="background:linear-gradient(160deg,#0ea5e9,#0f766e)">
+    <div class="text-5xl">🐰🏝️🐱</div><h3 class="font-extrabold text-lg mt-2">Adadan adaya</h3>
+    <p class="text-sm mt-1">Düz cavab ver, adadan adaya tullan və xal topla. Səhv etsən, suya düşərsən!</p>
+    <button type="button" onclick="openIsland()" class="btn green w-full mt-4">Oyuna başla →</button></article>`);
 };
 </script>
 
