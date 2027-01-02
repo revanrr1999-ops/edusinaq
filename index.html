@@ -2408,21 +2408,25 @@ function openCabinet() {
   const teacher = profile.role === 'teacher';
   const list = firstAttempts(results).filter(r => teacher || r.studentId === me.uid);
   const avg = list.length ? Math.round(list.reduce((s, r) => s + (Number(r.percent) || 0), 0) / list.length) : 0;
-  const top = `<img id="cab-photo" alt="Profil şəkli" src="${esc(profile.photo || '')}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;background:#e2e8f0;margin:0 auto">
-    <label class="block text-sm font-bold">Profil şəkli<input type="file" accept="image/*" class="input" onchange="savePhoto(this)"></label>
-    ${isAdmin ? `<div class="font-extrabold text-center">${esc(profile.name || me.email)}${VERIFIED}</div>` : ''}
-    <div class="text-sm font-bold">${teacher ? 'Müəllim' + (profile.subject ? ' · ' + esc(profile.subject) : '') : 'Şagird'}</div>
-    <div class="text-sm">🏆 ${teacher ? 'Şagird nəticələri' : 'Verdiyim sınaqlar'}: <b>${list.length}</b> · Orta nəticə: <b>${avg}%</b></div>`;
   const fields = CABINET_FIELDS.filter(([k]) => !(teacher && k === 'grade')).map(([k, label]) => `<label class="block text-sm font-bold">${label}
     <input id="cab-${k}" class="input" value="${esc(profile[k] || '')}"></label>`).join('');
-  const head = teacher ? '' : cabDashboard();
-  sheet('👤 Şəxsi kabinet', `${head}<details ${teacher ? 'open' : ''}><summary class="font-extrabold py-2">⚙️ Profil və ayarlar</summary><div class="space-y-3"><p class="text-sm text-slate-500">${esc(me.email)}</p>${top}${fields}
+  const settings = `<div id="cab-settings" class="space-y-3 rounded-2xl border border-slate-200 p-3" ${teacher ? '' : 'hidden'}>
+    <p class="text-sm text-slate-500">${esc(me.email)}</p>
+    <img id="cab-photo" alt="Profil şəkli" src="${esc(profile.photo || '')}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;background:#e2e8f0;margin:0 auto">
+    <label class="block text-sm font-bold">Profil şəkli<input type="file" accept="image/*" class="input" onchange="savePhoto(this)"></label>${fields}
     <button type="button" class="btn soft" onclick="saveCabinet(this)">Yadda saxla</button>
+    ${teacher ? '' : `<label class="flex items-center justify-between gap-2 text-sm font-bold">Gündəlik hədəf<input type="number" min="1" max="200" class="input" style="width:90px" value="${cabGoal()}" onchange="cabSetGoal(this.value)"></label>`}
     ${isAdmin ? '<button type="button" class="btn green" onclick="loadSeed(this)">📦 Hazır dərs və sınaqları əlavə et</button>' : ''}
     <button type="button" class="btn soft" onclick="toggleSounds(this)">${soundsOn() ? '🔊 Toxunuş səsləri: açıq' : '🔇 Toxunuş səsləri: bağlı'}</button>
     <button type="button" class="btn soft" onclick="changePassword()">🔑 Şifrəni dəyiş</button>
     <button type="button" class="btn soft" onclick="this.closest('.sheet').remove(); openAbout()">ℹ️ Proqram haqqında</button>
-    <button type="button" class="btn danger" onclick="this.closest('.sheet').remove(); logout()">Çıxış</button></div></details>`);
+    <button type="button" class="btn danger" onclick="this.closest('.sheet').remove(); logout()">Çıxış</button></div>`;
+  const gear = `<button type="button" class="btn soft" onclick="const s=document.getElementById('cab-settings'); s.hidden=!s.hidden">⚙️ Ayarlar</button>`;
+  if (teacher) return sheet('👤 Şəxsi kabinet', `<div class="text-center font-extrabold">${esc(profile.name || me.email)}${isAdmin ? VERIFIED : ''}</div>
+    <div class="text-sm text-center">Müəllim${profile.subject ? ' · ' + esc(profile.subject) : ''} · Şagird nəticələri: <b>${list.length}</b> · Orta: <b>${avg}%</b></div>${gear}${settings}`);
+  sheet('👤 Şəxsi kabinet', cabDashboard() + gear + settings);
+  cabTab('today');
+  cabConfetti();
 }
 // ---------- Kabinet lövhəsi (artıq yüklənmiş məlumatdan, əlavə oxuma yoxdur) ----------
 const cabGoal = () => { try { return Number(localStorage.getItem('goal_' + me.uid)) || 10; } catch { return 10; } };
@@ -2431,22 +2435,70 @@ function cabSetGoal(v) {
   document.querySelector('.sheet')?.remove(); openCabinet();
 }
 function cabGo(btn, fn) { btn.closest('.sheet').remove(); fn(); }
-function cabDashboard() {
-  const g = gameState(), st = gameStats(), mine = results.filter(r => r.studentId === me.uid), goal = cabGoal();
-  const today = mine.filter(r => getDocTimeMs(r) && dayKey(new Date(getDocTimeMs(r))) === dayKey()).reduce((n, r) => n + Object.keys(r.answers || {}).length, 0);
-  const wrong = redoList().length, pct = Math.min(100, Math.round(today / goal * 100));
+function cabTab(name) {
+  document.querySelectorAll('[data-cab]').forEach(el => el.hidden = el.dataset.cab !== name);
+  document.querySelectorAll('[data-cabtab]').forEach(b => { b.className = 'btn ' + (b.dataset.cabtab === name ? 'green' : 'soft'); });
+}
+function cabData() {
+  const g = gameState(), st = gameStats(), mine = results.filter(r => r.studentId === me.uid);
   const official = firstAttempts(mine), avg = official.length ? Math.round(official.reduce((n, r) => n + (Number(r.percent) || 0), 0) / official.length) : 0;
   const mapRight = Math.floor(gameScores.filter(v => v.studentId === me.uid && v.mode === 'map').reduce((n, v) => n + (Number(v.score) || 0), 0) / 10);
-  const stat = (n, label, color) => `<div class="rounded-2xl p-3 text-white" style="background:linear-gradient(135deg,${color})"><div class="text-2xl font-black">${n}</div><div class="text-xs">${label}</div></div>`;
-  const card = (icon, title, sub, code) => `<button type="button" onclick="cabGo(this, () => ${code})" class="rounded-2xl border border-slate-200 p-3 text-left active:scale-95 transition"><div class="text-2xl">${icon}</div><div class="font-extrabold text-sm">${title}</div><div class="text-xs text-slate-500">${sub}</div></button>`;
   const badges = [['📝', 'İlk sınaq', 'Bir sınaq bitir', mine.length, 1], ['📚', 'Oxucu', '5 mövzu tamamla', g.passed.length, 5], ['🔥', 'Davamlı', '7 gün ardıcıl işlə', st.streak, 7], ['🗺️', 'Xəritə ustası', 'Xəritədə 50 düz cavab', mapRight, 50], ['🎯', 'Coğrafiya eksperti', '3 sınaqda orta 80%', avg >= 80 ? mine.length : 0, 3]];
-  return `<div class="text-center"><div class="font-black text-lg">Salam, ${esc(profile.name || 'Şagird')}! 👋</div><div class="text-xs text-slate-500">⭐ Səviyyə ${st.level} · ${st.xp} XP</div></div>
-    <div class="grid grid-cols-2 gap-2">${stat(today + ' / ' + goal, 'bugünkü cavab', '#7c3aed,#4f46e5')}${stat(g.passed.length, 'tamamlanmış mövzu', '#059669,#0d9488')}${stat(wrong, 'səhv sual', '#e11d48,#db2777')}${stat(st.streak + ' 🔥', 'günlük seriya', '#ea580c,#d97706')}</div>
-    <div class="h-2 rounded-full bg-slate-100 overflow-hidden"><div class="h-2 bg-indigo-600" style="width:${pct}%"></div></div>
-    <label class="flex items-center justify-between gap-2 text-sm font-bold">Gündəlik hədəf<input type="number" min="1" max="200" class="input" style="width:90px" value="${goal}" onchange="cabSetGoal(this.value)"></label>
-    <div class="grid grid-cols-2 gap-2">${card('🎯', 'Günün sualları', st.done ? 'Bu gün tamamlandı ✓' : 'Qısa məşq', 'startDaily()')}${card('📚', 'Mövzular', 'Oxu və tamamla', "setTab('lessons')")}${card('📝', 'Sınaqlar', mine.length + ' nəticən var', "setTab('exams')")}${card('🔁', 'Səhvlərim', wrong + ' sual', 'startRedo()')}${card('🗺️', 'Xəritə oyunları', 'Yarış və sual-cavab', "setTab('dim')")}${card('🏆', 'Nəticələr', 'Orta ' + avg + '%', "setTab('results')")}${card('🧠', 'Ağıllı təkrar', srsList().length + ' sual bu gün', 'startSrs()')}${card('📊', 'Bilik səviyyəsi', 'Mövzular üzrə faiz', 'openLevels()')}</div>
+  return { g, st, mine, avg, badges };
+}
+function cabDashboard() {
+  const { g, st, mine, avg, badges } = cabData(), goal = cabGoal();
+  const today = mine.filter(r => getDocTimeMs(r) && dayKey(new Date(getDocTimeMs(r))) === dayKey()).reduce((n, r) => n + Object.keys(r.answers || {}).length, 0);
+  const wrong = redoList().length, srs = srsList().length, pct = Math.min(100, Math.round(today / goal * 100));
+  const w = wheelState(), pick = WHEEL[w.pick];
+  const frame = st.level >= 10 ? '#eab308' : st.level >= 5 ? '#94a3b8' : '#b45309';
+  const low = (st.level - 1) ** 2 * 100, xpPct = Math.min(100, Math.max(0, Math.round((st.xp - low) / (st.level ** 2 * 100 - low) * 100)));
+  const face = pick ? `<span style="font-size:44px">${pick[0]}</span>` : profile.photo ? `<img alt="" src="${esc(profile.photo)}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">` : '<span style="font-size:44px">🙂</span>';
+  const next = badges.filter(b => b[3] < b[4]).sort((a, b) => b[3] / b[4] - a[3] / a[4])[0];
+  const go = (label, code, cls = 'soft') => `<button type="button" class="btn ${cls} w-full" onclick="cabGo(this, () => ${code})">${label}</button>`;
+  const main = !st.done ? 'startDaily()' : srs ? 'startSrs()' : wrong ? 'startRedo()' : "setTab('exams')";
+  const weak = exams.map(x => { const a = myLatest(x)[0]; return a && { x, p: Math.round(Number(a.percent) || 0) }; }).filter(Boolean).sort((a, b) => a.p - b.p).slice(0, 3);
+  const tile = (n, label) => `<div class="rounded-2xl bg-slate-50 p-2 text-center"><div class="text-xl font-black">${n}</div><div class="text-xs text-slate-500">${label}</div></div>`;
+  return `<div class="rounded-3xl p-4 text-white" style="background:linear-gradient(135deg,#4f46e5,#7c3aed)">
+    <div class="flex items-center gap-3">
+      <div class="shrink-0 flex items-center justify-center bg-white" style="width:76px;height:76px;border-radius:50%;border:5px solid ${frame}">${face}</div>
+      <div class="flex-1"><div class="font-black text-lg">${esc(profile.name || 'Şagird')}</div><div class="text-xs">⭐ Səviyyə ${st.level} · ${st.xp} XP · 🔥 ${st.streak} gün</div>
+        <div class="h-2 mt-1 rounded-full" style="background:#ffffff40"><div class="h-2 rounded-full bg-amber-300" style="width:${xpPct}%"></div></div></div>
+      <div class="shrink-0 flex items-center justify-center" style="width:56px;height:56px;border-radius:50%;background:conic-gradient(#4ade80 ${pct}%,#ffffff40 0)"><div class="flex items-center justify-center text-[11px] font-bold" style="width:44px;height:44px;border-radius:50%;background:#4f46e5">${today}/${goal}</div></div>
+    </div>
+    ${next ? `<div class="text-xs mt-2">${next[0]} «${next[1]}» nişanına ${next[4] - next[3]} addım qalıb</div>` : ''}</div>
+  <div class="grid grid-cols-3 gap-1">${[['today', '🎯 Bu gün'], ['stats', '📊 Nəticə'], ['own', '🏅 Kolleksiya']].map(([k, t]) => `<button type="button" data-cabtab="${k}" class="btn soft" onclick="cabTab('${k}')">${t}</button>`).join('')}</div>
+  <div data-cab="today" class="space-y-2">${go('▶ Məşqə başla', main, 'green')}
+    ${go('🎯 Günün sualları ' + (st.done ? '✓' : ''), 'startDaily()')}${go('🔁 Səhvlərim: ' + wrong, 'startRedo()')}${go('🧠 Ağıllı təkrar: ' + srs, 'startSrs()')}</div>
+  <div data-cab="stats" class="space-y-2" hidden>
+    <div class="grid grid-cols-3 gap-2">${tile(mine.length, 'nəticə')}${tile(avg + '%', 'orta')}${tile(g.passed.length, 'mövzu')}</div>
+    <b class="block text-sm">Ən zəif mövzular</b>${weak.map(({ x, p }) => `<div class="flex justify-between gap-2 text-sm"><span>${esc(x.title)}</span><b>${p}%</b></div>`).join('') || '<p class="text-sm text-slate-500">Hələ nəticə yoxdur.</p>'}
+    ${go('📊 Bilik səviyyəsi', 'openLevels()')}${go('🏆 Bütün nəticələr', "setTab('results')")}</div>
+  <div data-cab="own" class="space-y-2" hidden>
+    ${go('🎡 Günün çarxı', 'openWheel()', 'green')}
+    <div class="text-xs text-slate-500">${w.own.length} / ${WHEEL.length} · avatar seçmək üçün toxun</div>
+    <div class="grid grid-cols-6 gap-1">${WHEEL.map((it, i) => w.own.includes(i) ? `<button type="button" title="${it[1]}" onclick="cabPick(this, ${i})" class="rounded-xl py-1 ${w.pick === i ? 'bg-amber-300' : 'bg-amber-50'}" style="font-size:24px">${it[0]}</button>` : '<div class="rounded-xl py-1 bg-slate-100 text-slate-400 text-center" style="font-size:24px">?</div>').join('')}</div>
     <b class="block">🏅 Nailiyyətlər</b>
-    ${badges.map(([ic, title, sub, have, need]) => `<div class="flex items-center gap-3 rounded-2xl p-2 ${have >= need ? 'bg-amber-50' : 'bg-slate-50'}"><span class="text-2xl ${have >= need ? '' : 'grayscale opacity-50'}">${ic}</span><div class="flex-1"><div class="text-sm font-extrabold">${title}</div><div class="text-xs text-slate-500">${sub}</div></div><b class="text-xs">${have >= need ? '✓' : have + ' / ' + need}</b></div>`).join('')}`;
+    ${badges.map(([ic, title, sub, have, need]) => `<div class="flex items-center gap-3 rounded-2xl p-2 ${have >= need ? 'bg-amber-50' : 'bg-slate-50'}"><span class="text-2xl ${have >= need ? '' : 'grayscale opacity-50'}">${ic}</span><div class="flex-1"><div class="text-sm font-extrabold">${title}</div><div class="text-xs text-slate-500">${sub}</div></div><b class="text-xs">${have >= need ? '✓' : have + ' / ' + need}</b></div>`).join('')}</div>`;
+}
+function cabPick(btn, i) {
+  const st = wheelState();
+  st.pick = i; wheelSave(st);
+  btn.closest('.sheet').remove(); openCabinet(); cabTab('own');
+}
+// yeni nişan qazananda qısa konfeti
+function cabConfetti() {
+  const have = cabData().badges.filter(b => b[3] >= b[4]).length, key = 'badges_' + me.uid;
+  let seen = have;
+  try { seen = Number(localStorage.getItem(key) || 0); localStorage.setItem(key, have); } catch {}
+  if (have <= seen || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (let i = 0; i < 40; i++) {
+    const c = document.createElement('span');
+    c.textContent = ['🎉', '⭐', '🎊'][i % 3];
+    c.style.cssText = `position:fixed;top:-30px;left:${Math.random() * 100}vw;z-index:200;pointer-events:none;font-size:22px`;
+    document.body.appendChild(c);
+    c.animate([{ transform: 'none' }, { transform: `translateY(105vh) rotate(${Math.random() * 720}deg)` }], { duration: 1500 + Math.random() * 1200 }).onfinish = () => c.remove();
+  }
 }
 // ---------- Ağıllı təkrar: 1, 3, 7, 14, 30 gün ----------
 const SRS_DAYS = [1, 3, 7, 14, 30];
@@ -8073,12 +8125,77 @@ async function openPremium() {
 <script>
 // ---------- Günün çarxı: gündə 1 pulsuz fırlatma, yalnız bəzək hədiyyələri ----------
 const WHEEL = [['🦊', 'Tülkü avatarı'], ['📚', 'Kitabsevər nişanı'], ['🦁', 'Şir avatarı'], ['🧭', 'Səyyah nişanı'],
-  ['🦉', 'Bayquş avatarı'], ['🔥', 'Çalışqan nişanı'], ['🚀', 'Raket avatarı'], ['💎', 'Almaz nişanı']];
+  ['🦉', 'Bayquş avatarı'], ['🔥', 'Çalışqan nişanı'], ['🚀', 'Raket avatarı'], ['💎', 'Almaz nişanı'],
+  ['🎅', 'Şaxta baba'],
+  ['⛄', 'Qar adamı'],
+  ['❄️', 'Qar qız'],
+  ['🎄', 'Yolka'],
+  ['🎁', 'Sürpriz qutu'],
+  ['🦌', 'Maral'],
+  ['🍉', 'Qarpız'],
+  ['🌱', 'Səməni'],
+  ['🥮', 'Paxlava'],
+  ['🔥', 'Novruz tonqalı'],
+  ['👨‍🔬', 'Eynşteyn'],
+  ['🍎', 'Nyuton'],
+  ['🔭', 'Nəsirəddin Tusi'],
+  ['✒️', 'Nizami'],
+  ['🧪', 'Mariya Küri'],
+  ['💡', 'Edison'],
+  ['⚡', 'Tesla'],
+  ['🎨', 'Da Vinçi'],
+  ['📐', 'Pifaqor'],
+  ['🧠', 'Çoxbilmiş'],
+  ['🎓', 'Professor'],
+  ['🤓', 'Bilici'],
+  ['♟️', 'Strateq'],
+  ['🕵️', 'Detektiv'],
+  ['🧙', 'Sehrbaz'],
+  ['🥷', 'Ninja'],
+  ['👨‍🚀', 'Kosmonavt'],
+  ['🦸', 'Super qəhrəman'],
+  ['🤖', 'Robot'],
+  ['👽', 'Yadplanetli'],
+  ['🦄', 'Təkbuynuz'],
+  ['🐉', 'Əjdaha'],
+  ['🐯', 'Pələng'],
+  ['🐼', 'Panda'],
+  ['🐬', 'Delfin'],
+  ['🦅', 'Qartal'],
+  ['🐺', 'Boz qurd'],
+  ['🐎', 'Qarabağ atı'],
+  ['🐧', 'Pinqvin'],
+  ['🐱', 'Pişik'],
+  ['🐢', 'Müdrik tısbağa'],
+  ['🌍', 'Coğrafiyaçı'],
+  ['🏔️', 'Dağ fatehi'],
+  ['🌋', 'Vulkan'],
+  ['🌈', 'Göy qurşağı'],
+  ['⭐', 'Parlaq ulduz'],
+  ['🌙', 'Ay işığı'],
+  ['🪐', 'Saturn'],
+  ['⚽', 'Futbolçu'],
+  ['🏆', 'Kubok'],
+  ['🎸', 'Musiqiçi'],
+  ['👑', 'Kral tacı']];
 function wheelState() {
-  try { return JSON.parse(localStorage.getItem('wheel_' + me.uid)) || { day: '', own: [], pick: '' }; }
-  catch { return { day: '', own: [], pick: '' }; }
+  let st = { day: '', own: [], pick: '' };
+  try { st = JSON.parse(localStorage.getItem('wheel_' + me.uid)) || st; } catch {}
+  const saved = profile.wheel;
+  if (saved) st = { day: st.day || saved.day, own: [...new Set([...st.own, ...(saved.own || [])])], pick: st.pick === '' ? saved.pick : st.pick };
+  return st;
 }
-function wheelSave(st) { try { localStorage.setItem('wheel_' + me.uid, JSON.stringify(st)); } catch {} }
+function wheelProfile() {
+  const st = wheelState(), pick = WHEEL[st.pick];
+  return `<div class="rounded-2xl bg-amber-50 p-3 text-center">${pick ? `<div style="font-size:56px">${pick[0]}</div><b>${pick[1]}</b>` : '<b>🎡 Avatarını çarxdan qazan</b>'}
+    <div class="text-xs text-slate-500 my-1">Kolleksiya: ${st.own.length} / ${WHEEL.length}</div>
+    <div class="flex flex-wrap justify-center gap-1" style="font-size:26px">${st.own.map(i => `<span title="${WHEEL[i][1]}">${WHEEL[i][0]}</span>`).join('')}</div></div>`;
+}
+function wheelSave(st) {
+  try { localStorage.setItem('wheel_' + me.uid, JSON.stringify(st)); } catch {}
+  profile.wheel = st;
+  db.collection('profiles').doc(me.uid).update({ wheel: st }).catch(e => console.warn('Kolleksiya profilə yazılmadı:', e));
+}
 function openWheel() {
   document.getElementById('wheel-modal')?.remove();
   const m = document.createElement('div');
@@ -8086,14 +8203,18 @@ function openWheel() {
   m.className = 'fixed inset-0 z-50 overflow-y-auto p-4 text-white text-center';
   m.style.background = 'linear-gradient(#172554,#0f172a)';
   const colors = ['#fbbf24', '#1e3a8a'];
+  const win = Math.floor(Math.random() * WHEEL.length), others = WHEEL.map((_, i) => i).filter(i => i !== win);
+  const slots = [win];
+  while (slots.length < 8) slots.push(others.splice(Math.floor(Math.random() * others.length), 1)[0]);
+  slots.sort(() => Math.random() - .5);
   m.innerHTML = `<div class="max-w-sm mx-auto space-y-3">
     <button type="button" class="btn soft" onclick="document.getElementById('wheel-modal').remove()">← Geri</button>
     <h3 class="text-2xl font-black">🎡 Günün çarxı</h3><div style="font-size:28px;line-height:1">🔻</div>
     <div id="wheel" style="position:relative;width:280px;height:280px;margin:auto;border-radius:50%;border:8px solid #f59e0b;transition:transform 4s cubic-bezier(.15,.8,.1,1);background:conic-gradient(${WHEEL.map((_, i) => `${colors[i % 2]} ${i * 45}deg ${(i + 1) * 45}deg`).join(',')})">
-      ${WHEEL.map((w, i) => `<span style="position:absolute;inset:0;transform:rotate(${i * 45 + 22.5}deg);font-size:32px;padding-top:12px">${w[0]}</span>`).join('')}</div>
+      ${slots.map((w, i) => `<span style="position:absolute;inset:0;transform:rotate(${i * 45 + 22.5}deg);font-size:32px;padding-top:12px">${WHEEL[w][0]}</span>`).join('')}</div>
     <button type="button" id="wheel-spin" class="btn green w-full">Fırlat</button>
     <p id="wheel-msg" class="font-bold"></p>
-    <p class="text-xs opacity-70">Hər hədiyyənin şansı bərabərdir (12,5%).</p>
+    <p class="text-xs opacity-70">Kolleksiyada ${WHEEL.length} hədiyyə var, hər birinin şansı bərabərdir.</p>
     <h4 class="font-extrabold">Kolleksiyam (seçmək üçün toxun)</h4><div id="wheel-own" class="flex flex-wrap justify-center gap-2"></div></div>`;
   document.body.appendChild(m);
   const btn = m.querySelector('#wheel-spin'), msg = m.querySelector('#wheel-msg'), own = m.querySelector('#wheel-own');
@@ -8104,11 +8225,11 @@ function openWheel() {
   };
   own.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const st = wheelState(); st.pick = +b.dataset.i; wheelSave(st); draw(); };
   btn.onclick = () => {
-    const st = wheelState(), win = Math.floor(Math.random() * WHEEL.length), fresh = !st.own.includes(win);
+    const st = wheelState(), fresh = !st.own.includes(win);
     if (st.day === new Date().toDateString()) return draw();
     st.day = new Date().toDateString(); if (fresh) st.own.push(win); wheelSave(st);
     btn.disabled = true;
-    m.querySelector('#wheel').style.transform = `rotate(${360 * 5 - (win * 45 + 22.5)}deg)`;
+    m.querySelector('#wheel').style.transform = `rotate(${360 * 5 - (slots.indexOf(win) * 45 + 22.5)}deg)`;
     setTimeout(() => { msg.textContent = `${WHEEL[win][0]} ${WHEEL[win][1]} ${fresh ? 'qazandın!' : 'artıq səndə var.'}`; draw(); }, 4100);
   };
   draw();
