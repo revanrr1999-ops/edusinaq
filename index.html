@@ -4960,9 +4960,7 @@ function enhanceExamsSection() {
           </div>
         </div>
         <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-          <button type="button" onclick="openKonspektModal('${matchLesson ? esc(matchLesson.id) : ''}', '${esc(x.id)}')" class="text-xs font-extrabold text-slate-700 hover:text-indigo-700">
-            📖 Konspekti aç ›
-          </button>
+          <span class="text-xs font-extrabold text-slate-700">👤 ${esc(x.teacherName || 'Müəllif göstərilməyib')}</span>
           <button type="button" onclick="beginExam('${esc(x.id)}')" class="btn green !py-2 !px-4 text-xs">
             ${st.attempts ? 'Yenidən işlə' : 'Sınağa başla →'}
           </button>
@@ -5296,9 +5294,7 @@ function renderSubjectExamsPage() {
           </div>
         </div>
         <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-          <button type="button" onclick="openKonspektModal('${matchLesson ? esc(matchLesson.id) : ''}', '${esc(x.id)}')" class="text-xs font-extrabold text-slate-700 hover:text-indigo-700">
-            📖 Konspekti aç ›
-          </button>
+          <span class="text-xs font-extrabold text-slate-700">👤 ${esc(x.teacherName || 'Müəllif göstərilməyib')}</span>
           ${profile.role === 'student'
             ? startButton(x, '!py-2 !px-4 text-xs', prev ? 'Yenidən işlə' : 'Sınağa başla →', `onclick="beginExam('${esc(x.id)}')"`)
             : `<div class="flex flex-wrap gap-1.5">
@@ -5307,7 +5303,7 @@ function renderSubjectExamsPage() {
                      <button type="button" onclick="showStats('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">📊</button>
                      <button type="button" onclick="printExam('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">🖨 Çap</button>
                      <button type="button" onclick="deleteDoc('exams','${esc(x.id)}')" class="btn danger !py-1.5 !px-3 text-xs">Sil</button>`
-                  : `<span class="text-xs text-slate-500">${esc(x.teacherName || '')}</span>`}
+                  : ''}
               </div>`}
         </div>
       </article>`;
