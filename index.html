@@ -280,6 +280,8 @@ tailwind.config = {
     @media (prefers-reduced-motion:reduce){.ch-btn,.ch-btn::after,.ch-crown{animation:none}}
     </style>
     <button type="button" onclick="openChampions()" class="ch-btn w-full mb-3 rounded-2xl py-3 font-extrabold text-amber-900 shadow-sm"><span class="ch-crown">👑</span> Çempionlar — həftənin, ayın, ilin qalibləri</button>
+    <button type="button" onclick="openPremium()" class="w-full mb-3 rounded-2xl py-3 font-extrabold text-white" style="background:linear-gradient(110deg,#6d28d9,#a855f7)">👑 Premium — tezliklə</button>
+    <button type="button" onclick="openWheel()" class="w-full mb-3 rounded-2xl py-3 font-extrabold text-white" style="background:linear-gradient(110deg,#0369a1,#1d4ed8)">🎡 Günün çarxı — avatar və nişan qazan</button>
     <div id="dashboard-panel" class="fade-in"></div>
   </main>
 
@@ -1253,6 +1255,7 @@ function renderPanel(keepFocus = false) {
             ? startButton(x, 'w-full sm:w-auto', prev ? 'Yenidən işlə' : 'Sınağa başla →', `onclick="beginExam('${x.id}')"`)
             : `<div class="flex flex-wrap gap-2">
                 ${canManage(x) ? `<button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button>
+                <button onclick="beginExam('${x.id}')" class="btn soft">▶ Yoxla</button>
                 <button onclick="showStats('${x.id}')" class="btn soft">📊 Statistika</button>
                 <button onclick="deleteDoc('exams','${x.id}')" class="btn danger">Sil</button>` : `<span class="text-xs text-slate-500">Müəllif: ${esc(x.teacherName || '—')}</span>`}
               </div>`}
@@ -1928,6 +1931,7 @@ function updateTimerUI() {
   }
 }
 
+let previewResult = null; // müəllim/admin yoxlaması, bazaya yazılmır
 function beginExam(id) {
   examDoc = exams.find(x => x.id === id);
   if (!examDoc || !(examDoc.questions || []).length) {
@@ -1935,8 +1939,8 @@ function beginExam(id) {
     return;
   }
   if (profile.role === 'student' && isScheduled(examDoc)) return toast(`Bu sınaq ${openDate(opensAt(examDoc))} tarixində açılacaq.`, 'error');
-  if (examDoc.deadline && new Date(examDoc.deadline + 'T23:59:59') < new Date()) return toast('Bu sınağın vaxtı bitib.', 'error');
-  if (examDoc.attempts && attemptsUsed(id) >= examDoc.attempts) return toast('Cəhd limiti dolub.', 'error');
+  if (profile.role === 'student' && examDoc.deadline && new Date(examDoc.deadline + 'T23:59:59') < new Date()) return toast('Bu sınağın vaxtı bitib.', 'error');
+  if (profile.role === 'student' && examDoc.attempts && attemptsUsed(id) >= examDoc.attempts) return toast('Cəhd limiti dolub.', 'error');
   questions = shuffled(examDoc.questions.map((q, i) => {
     const map = shuffled((q.options || []).map((_, k) => k));
     return { ...q, _i: i, _map: map, options: map.map(k => q.options[k]), correct: map.indexOf(Number(q.correct)) };
@@ -2045,6 +2049,15 @@ async function submitExam() {
   const percent = maxScore ? Math.round((score / maxScore) * 100) : 0;
   let savedId = null;
 
+  if (profile.role !== 'student') {
+    previewResult = { id: 'preview', examId: examDoc.id, examTitle: examDoc.title, correct, total, score, maxScore, percent, answers: originalAnswers() };
+    $('exam-screen').classList.add('hidden');
+    $('exam-screen').classList.remove('flex');
+    $('dashboard-wrapper').classList.remove('hidden');
+    showExamResult(correct, total, percent, score, maxScore, 'preview');
+    return;
+  }
+
   try {
     const docRef = await db.collection('results').add({
       studentId: me.uid,
@@ -2099,7 +2112,7 @@ function showExamResult(correct, total, percent, score, maxScore, resultId = nul
           <div class="rounded-2xl bg-blue-50 p-3"><div class="text-blue-600 text-lg">▥</div><b class="text-lg">${percent}%</b><p class="text-[11px] text-slate-500">Nəticə</p></div>
         </div>
         ${results.some(r => r.id !== resultId && r.studentId === me.uid && r.examId === examDoc?.id) ? '<p class="text-sm font-bold text-amber-700 mt-3">Bu, məşq cəhdidir: müəllimə və reytinqə yalnız ilk nəticən gedir.</p>' : ''}
-        <p class="text-xs text-slate-500 mt-3">Səhv qapalı cavablar reytinq balını azaldır, sınaq nəticən dəyişmir.</p>
+        <p class="text-xs text-slate-500 mt-3">${resultId === 'preview' ? '👁 Yoxlama rejimi: nəticə və xal yadda saxlanmır.' : 'Səhv qapalı cavablar reytinq balını azaldır, sınaq nəticən dəyişmir.'}</p>
         <div class="rounded-2xl bg-green-50 border border-green-100 text-green-800 p-4 mt-5 font-semibold text-sm">${esc(msg)}</div>
         <div class="space-y-2 mt-5">
           ${resultId ? `<button onclick="$('exam-result-modal').remove();reviewResult('${resultId}')" class="w-full rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 text-sm">Cavabları nəzərdən keçir</button>` : ''}
@@ -2110,7 +2123,7 @@ function showExamResult(correct, total, percent, score, maxScore, resultId = nul
 }
 
 function reviewResult(resultId) {
-  const r = results.find(x => x.id === resultId);
+  const r = resultId === 'preview' ? previewResult : results.find(x => x.id === resultId);
   if (!r) return toast('Nəticə tapılmadı', 'error');
   const ex = exams.find(x => x.id === r.examId);
   if (!ex) return toast('Bu sınaq artıq silinib.', 'error');
@@ -5311,6 +5324,7 @@ function renderSubjectExamsPage() {
             : `<div class="flex flex-wrap gap-1.5">
                 ${canManage(x)
                   ? `<button type="button" onclick="editExam('${esc(x.id)}')" class="btn green !py-1.5 !px-3 text-xs">Redaktə</button>
+                     <button type="button" onclick="beginExam('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">▶ Yoxla</button>
                      <button type="button" onclick="showStats('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">📊</button>
                      <button type="button" onclick="printExam('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">🖨 Çap</button>
                      <button type="button" onclick="deleteDoc('exams','${esc(x.id)}')" class="btn danger !py-1.5 !px-3 text-xs">Sil</button>`
@@ -8005,6 +8019,99 @@ async function openChampions() {
         year ? `${year.wins} dəfə 1-ci olub` : `⏳ ${chLeft(new Date(y + 1, 0, 1))} gün sonra açıqlanacaq`, '#0f766e,#2563eb') +
       '<p class="text-sm font-bold" style="color:#fde68a">Hər gün 1-ci ol, tacı sən qazan! 🚀</p>';
   } catch (e) { console.warn(e); body.textContent = 'Çempionlar yüklənmədi. İnterneti yoxlayıb yenidən açın.'; }
+}
+</script>
+<script>
+// ---------- Bölmələrə keçid animasiyası (yalnız istifadəçi keçid edəndə) ----------
+function animateSection(dir) {
+  const p = document.getElementById('dashboard-panel');
+  if (!p || !p.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  p.animate([{ opacity: 0, transform: `translateX(${dir * 60}px) scale(.96)` }, { opacity: 1, transform: 'none' }],
+    { duration: 350, easing: 'cubic-bezier(.2,.9,.3,1.2)' });
+  // kartlar bir-birinin ardınca qalxır
+  const box = p.children.length === 1 ? p.firstElementChild : p;
+  [...box.children].slice(0, 8).forEach((el, i) => el.animate(
+    [{ opacity: 0, transform: 'translateY(30px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 400, delay: i * 70, easing: 'ease-out', fill: 'backwards' }));
+}
+const plainSetTab = setTab;
+let sectionDir = 1;
+setTab = function (t) {
+  const changed = t !== tab;
+  plainSetTab(t);
+  if (changed) { animateSection(sectionDir); sectionDir = -sectionDir; }
+};
+</script>
+<script>
+// ---------- Premium: tezliklə (ödəniş yoxdur, yalnız maraq sayılır) ----------
+async function openPremium() {
+  document.getElementById('prem-modal')?.remove();
+  const m = document.createElement('div');
+  m.id = 'prem-modal';
+  m.className = 'fixed inset-0 z-50 overflow-y-auto p-4 text-white';
+  m.style.background = 'linear-gradient(#3b2a66,#171029)';
+  m.innerHTML = `<div class="max-w-md mx-auto space-y-4 text-center">
+    <button type="button" class="btn soft" onclick="document.getElementById('prem-modal').remove()">← Geri</button>
+    <div class="text-6xl">👑</div><h3 class="text-2xl font-black">EduSınaq Premium tezliklə</h3>
+    <div class="text-left space-y-2">${['Reklamsız istifadə', 'Sualların ətraflı izahı', 'Səhvlər üzərində əlavə məşq', 'Şəxsi inkişaf statistikası'].map(t => `<div>✅ ${t}</div>`).join('')}</div>
+    <p class="text-sm opacity-80">Sınaqlar, dərslər, xəritə və Çempionlar pulsuz qalacaq.</p>
+    <button type="button" id="prem-btn" class="btn green w-full">🔔 Maraqlanıram</button>
+    <p id="prem-count" class="font-bold"></p></div>`;
+  document.body.appendChild(m);
+  const btn = m.querySelector('#prem-btn'), ref = db.collection('premium_interest').doc(me.uid);
+  const done = () => { btn.textContent = '✓ Qeydə alındı'; btn.disabled = true; };
+  btn.onclick = () => ref.set({ at: firebase.firestore.FieldValue.serverTimestamp() }).then(done)
+    .catch(() => toast('Qeydə alınmadı. Bir az sonra yenidən yoxlayın.', 'error'));
+  try { if ((await ref.get()).exists) done(); } catch (e) { console.warn(e); }
+  if (isAdmin) {
+    const out = m.querySelector('#prem-count');
+    try { out.textContent = `Maraqlananların sayı: ${(await db.collection('premium_interest').get()).size}`; }
+    catch { out.textContent = 'Say oxunmadı: Firebase qaydalarını yoxlayın.'; }
+  }
+}
+</script>
+<script>
+// ---------- Günün çarxı: gündə 1 pulsuz fırlatma, yalnız bəzək hədiyyələri ----------
+const WHEEL = [['🦊', 'Tülkü avatarı'], ['📚', 'Kitabsevər nişanı'], ['🦁', 'Şir avatarı'], ['🧭', 'Səyyah nişanı'],
+  ['🦉', 'Bayquş avatarı'], ['🔥', 'Çalışqan nişanı'], ['🚀', 'Raket avatarı'], ['💎', 'Almaz nişanı']];
+function wheelState() {
+  try { return JSON.parse(localStorage.getItem('wheel_' + me.uid)) || { day: '', own: [], pick: '' }; }
+  catch { return { day: '', own: [], pick: '' }; }
+}
+function wheelSave(st) { try { localStorage.setItem('wheel_' + me.uid, JSON.stringify(st)); } catch {} }
+function openWheel() {
+  document.getElementById('wheel-modal')?.remove();
+  const m = document.createElement('div');
+  m.id = 'wheel-modal';
+  m.className = 'fixed inset-0 z-50 overflow-y-auto p-4 text-white text-center';
+  m.style.background = 'linear-gradient(#172554,#0f172a)';
+  const colors = ['#fbbf24', '#1e3a8a'];
+  m.innerHTML = `<div class="max-w-sm mx-auto space-y-3">
+    <button type="button" class="btn soft" onclick="document.getElementById('wheel-modal').remove()">← Geri</button>
+    <h3 class="text-2xl font-black">🎡 Günün çarxı</h3><div style="font-size:28px;line-height:1">🔻</div>
+    <div id="wheel" style="position:relative;width:280px;height:280px;margin:auto;border-radius:50%;border:8px solid #f59e0b;transition:transform 4s cubic-bezier(.15,.8,.1,1);background:conic-gradient(${WHEEL.map((_, i) => `${colors[i % 2]} ${i * 45}deg ${(i + 1) * 45}deg`).join(',')})">
+      ${WHEEL.map((w, i) => `<span style="position:absolute;inset:0;transform:rotate(${i * 45 + 22.5}deg);font-size:32px;padding-top:12px">${w[0]}</span>`).join('')}</div>
+    <button type="button" id="wheel-spin" class="btn green w-full">Fırlat</button>
+    <p id="wheel-msg" class="font-bold"></p>
+    <p class="text-xs opacity-70">Hər hədiyyənin şansı bərabərdir (12,5%).</p>
+    <h4 class="font-extrabold">Kolleksiyam (seçmək üçün toxun)</h4><div id="wheel-own" class="flex flex-wrap justify-center gap-2"></div></div>`;
+  document.body.appendChild(m);
+  const btn = m.querySelector('#wheel-spin'), msg = m.querySelector('#wheel-msg'), own = m.querySelector('#wheel-own');
+  const draw = () => {
+    const st = wheelState();
+    own.innerHTML = st.own.map(i => `<button type="button" data-i="${i}" class="rounded-2xl p-2 ${st.pick === i ? 'bg-amber-400 text-slate-900' : 'bg-slate-700'}"><span style="font-size:32px">${WHEEL[i][0]}</span><br><span class="text-xs">${WHEEL[i][1]}</span></button>`).join('') || '<p class="text-sm opacity-70">Hələ boşdur.</p>';
+    if (st.day === new Date().toDateString()) { btn.disabled = true; btn.textContent = 'Sabah yenə gəl'; }
+  };
+  own.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const st = wheelState(); st.pick = +b.dataset.i; wheelSave(st); draw(); };
+  btn.onclick = () => {
+    const st = wheelState(), win = Math.floor(Math.random() * WHEEL.length), fresh = !st.own.includes(win);
+    if (st.day === new Date().toDateString()) return draw();
+    st.day = new Date().toDateString(); if (fresh) st.own.push(win); wheelSave(st);
+    btn.disabled = true;
+    m.querySelector('#wheel').style.transform = `rotate(${360 * 5 - (win * 45 + 22.5)}deg)`;
+    setTimeout(() => { msg.textContent = `${WHEEL[win][0]} ${WHEEL[win][1]} ${fresh ? 'qazandın!' : 'artıq səndə var.'}`; draw(); }, 4100);
+  };
+  draw();
 }
 </script>
 </body>
