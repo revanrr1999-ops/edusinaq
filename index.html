@@ -7305,6 +7305,25 @@ function azTap(e) {
   Object.assign(azEdit, { x: Math.round(px * 10) / 10, y: Math.round(py * 10) / 10, path: '', name: $('az-name').value });
   renderDimPanel();
 }
+// ----- Öyrən / Yada sal və avtomatik sual -----
+let azMode = 'recall', azSel = '';
+function azSetMode(m) { azMode = m; azSel = ''; azGame = null; azZoom = 1; renderDimPanel(); }
+function azModeButtons() {
+  return `<div class="grid grid-cols-2 gap-2">${[['learn', '📖 Öyrən'], ['recall', '🧠 Yada sal']].map(([m, t]) =>
+    `<button type="button" class="btn ${azMode === m ? 'green' : 'soft'}" onclick="azSetMode('${m}')">${t}</button>`).join('')}</div>`;
+}
+function azLearnView(list) {
+  const img = azImg(azCat), W = img ? img.w : 1000, fs = W / 45 / azZoom;
+  const sel = list.find(v => v.id === azSel) || null;
+  const labels = list.map(v => {
+    const [x, y] = img ? toImg(img, v.x, v.y) : [v.x, v.y];
+    return `<g data-id="${esc(v.id)}" onclick="azShow(this.dataset.id)"><circle cx="${x}" cy="${y}" r="${fs / 3}" fill="#ea580c"/><text x="${x}" y="${y - fs / 2}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#0f172a" stroke="#fff" stroke-width="${fs / 5}" paint-order="stroke">${esc(v.name)}</text></g>`;
+  }).join('');
+  return azSvg(list, sel, '#16a34a').replace('</svg>', () => labels + '</svg>') +
+    `<p class="text-center text-sm font-bold">${sel ? esc(sel.name) : 'Ada toxunun, xəritədə göstərilsin'}</p>
+    <div style="max-height:220px;overflow:auto" class="grid grid-cols-2 gap-2">${list.map(v => `<button type="button" class="btn soft" data-id="${esc(v.id)}" onclick="azShow(this.dataset.id)">${esc(v.name)}</button>`).join('')}</div>`;
+}
+function azShow(id) { azSel = id; renderDimPanel(); }
 async function azSave(hidden) {
   if (!isAdmin) return;
   const name = hidden ? azEdit.name : $('az-name').value.trim().slice(0, 60);
@@ -7333,9 +7352,10 @@ renderDimPanel = function () {
   const list = azList(azCat);
   if (!azGame || azGame.i >= azGame.n) {
     return box(`<h3 class="font-extrabold text-lg text-center">🗺️ Xəritə oyunu</h3>
+      ${azModeButtons()}
       <select class="input" onchange="azCat = this.value; azGame = null; renderDimPanel()">${Object.entries(AZ_CATS).map(([k, v]) => `<option value="${k}" ${k === azCat ? 'selected' : ''}>${v[1]}</option>`).join('')}</select>
       ${azGame ? `<div class="text-2xl font-black text-teal-700 text-center">Nəticə: ${azGame.correct} / ${azGame.n}</div>` : ''}
-      ${list.length < 4 ? '<p class="text-sm text-slate-500 text-center">Oyun üçün ən azı 4 obyekt lazımdır.</p>'
+      ${azMode === 'learn' ? azLearnView(list) : list.length < 4 ? '<p class="text-sm text-slate-500 text-center">Oyun üçün ən azı 4 obyekt lazımdır.</p>'
         : [...new Set([Math.min(10, list.length), Math.min(25, list.length), list.length])].map(n => `<button type="button" class="btn green w-full" onclick="azStart(${n})">${n} sual${azBest(n) ? ` · rekord: ${azBest(n)}` : ''}</button>`).join('')}
       ${azRatingTable()}
       ${isAdmin ? azCatAdmin() : ''}
@@ -7383,7 +7403,13 @@ AZ_CATS.aza = ['az', 'Azərbaycan adaları']; AZ_CATS.azy = ['az', 'Azərbaycan 
 // bu mövzular admin başlıqları sinxronlaşanda silinməsin
 AZ_FIXED.push(...Object.keys(AZ_CATS).filter(k => !AZ_FIXED.includes(k) && azCustom[k]?.cat !== '_cat'));
 let eu = null, euReg = 'az';
-function euStart(cat) { const items = azShuffle(yList(cat)).slice(0, 14); eu = { cat, items, names: azShuffle(items.map((_, i) => i)), done: new Set(), bad: new Set(), dot: null, name: null, wrong: null, t: Date.now(), end: 0, zoom: cat.startsWith('an_') ? 3 : 1, full: false }; renderDimPanel(); }
+let euMode = 'recall';
+function euStart(cat) {
+  if (euMode === 'learn') {
+    const all = yList(cat);
+    eu = { cat, items: all, names: [], done: new Set(all.map((_, i) => i)), bad: new Set(), dot: null, name: null, wrong: null, t: Date.now(), end: 0, zoom: cat.startsWith('an_') ? 3 : 1, learn: true };
+    return renderDimPanel();
+  } const items = azShuffle(yList(cat)).slice(0, 14); eu = { cat, items, names: azShuffle(items.map((_, i) => i)), done: new Set(), bad: new Set(), dot: null, name: null, wrong: null, t: Date.now(), end: 0, zoom: cat.startsWith('an_') ? 3 : 1, full: false }; renderDimPanel(); }
 function euPick(kind, i) {
   if (!eu || eu.done.has(i)) return;
   eu[kind] = i; eu.wrong = null;
@@ -7413,7 +7439,7 @@ function euRender() {
   const colors = ['#7e22ce', '#15803d', '#1d4ed8', '#c2410c', '#0f766e', '#be123c'];
   const names = eu.names.filter(i => !eu.done.has(i)).map((i, k) => `<button type="button" onclick="euPick('name',${i})" class="rounded-xl py-2.5 px-2 text-sm font-extrabold text-white ${eu.name === i ? 'ring-4 ring-amber-400' : ''}" style="background:${colors[k % 6]}">${esc(eu.items[i].name)}</button>`).join('');
   p.innerHTML = `<div class="${eu.full ? 'fixed inset-0 z-50 bg-white overflow-y-auto p-3' : 'card max-w-xl mx-auto'} space-y-3">
-    <div class="flex items-center justify-between gap-2">${euBtn('←', 'eu = null; renderDimPanel()')}<b>${esc(AZ_CATS[eu.cat][1])}</b><span id="eu-time" class="font-black tabular-nums">${euTime()}</span></div>
+    <div class="flex items-center justify-between gap-2">${euBtn('←', 'eu = null; renderDimPanel()')}<b>${esc(AZ_CATS[eu.cat][1])}</b>${eu.learn ? '<span class="font-black">📖 Öyrən</span>' : `<span id="eu-time" class="font-black tabular-nums">${euTime()}</span>`}</div>
     <div class="flex justify-end gap-2">${euBtn('−', 'eu.zoom = Math.max(1, eu.zoom / 1.6); renderDimPanel()')}${euBtn('+', 'eu.zoom = Math.min(6, eu.zoom * 1.6); renderDimPanel()')}${euBtn('⛶', 'eu.full = !eu.full; renderDimPanel()')}</div>
     <div id="eu-scroll" class="overflow-auto rounded-2xl" style="max-height:60vh"><svg viewBox="${box.join(' ')}" style="width:${z * 100}%;max-width:none;display:block"><image href="${img.src}" width="${img.w}" height="${img.h}"/>${dots}</svg></div>
     ${eu.end ? `<div class="text-center space-y-2"><div class="text-xl font-black text-teal-700">🎉 ${eu.items.length - eu.bad.size} / ${eu.items.length} ilk cəhddə · ${euTime()}</div><button type="button" class="btn green w-full" onclick="euStart(eu.cat)">Yenidən oyna</button></div>` : `<div class="grid grid-cols-2 gap-2">${names}</div>`}</div>`;
@@ -7424,6 +7450,7 @@ function euMenu() {
   const cats = euReg === 'az' ? ['rayon', 'azm', 'azp', 'azr', 'azl', 'aza', 'azy'] : Object.keys(GEO_T).map(t => euReg + '_' + t);
   cats.push(...Object.keys(AZ_CATS).filter(k => !AZ_FIXED.includes(k) && (AZ_CATS[k][0] === 'az') === (euReg === 'az')));
   return `<div class="card max-w-xl mx-auto mb-3 space-y-2"><b>🌍 Xəritədə yerləşdir</b>
+    <div class="grid grid-cols-2 gap-2">${[['learn', '📖 Öyrən'], ['recall', '🧠 Yada sal']].map(([m, t]) => euBtn(t, `euMode='${m}'; renderDimPanel()`, euMode === m ? 'green' : 'soft')).join('')}</div>
     <div class="flex flex-wrap gap-2">${regs.map(([k, n]) => euBtn(n, `euReg='${k}'; renderDimPanel()`, k === euReg ? 'green' : 'soft')).join('')}</div>
     <div class="grid grid-cols-2 gap-2">${cats.filter(c => yList(c).length > 1).map((c, i) => {
       const icon = c === 'rayon' ? '📍' : ({ azm: '🏔️', azp: '🌾', azr: '🌊', azl: '💧', aza: '🏝️', azy: '🗾' })[c] || ({ m: '🏔️', p: '🌾', r: '🌊', l: '💧', i: '🏝️', y: '🗾' })[c.split('_')[1]] || '🗺️';
@@ -7449,8 +7476,15 @@ function yBox(img, cat) {
   return [a[0], a[1], Math.min(img.w, b[0]) - a[0], b[1] - a[1]];
 }
 function yWrite(id, data) {
-  db.collection('map_items').doc('y_' + yEd.cat + '_' + id).set({ cat: 'y|' + yEd.cat, iid: id, ...data })
+  const col = db.collection('map_items');
+  Promise.all([col.doc('y_' + yEd.cat + '_' + id).set({ cat: 'y|' + yEd.cat, iid: id, ...data }),
+    col.doc(id).set({ cat: yEd.cat, ...data }, { merge: true })])
     .catch(() => toast('Yadda saxlanılmadı', 'error'));
+}
+function ySyncAll() {
+  yList(yEd.cat).forEach(v => db.collection('map_items').doc(v.id).set({ cat: yEd.cat, name: v.name, x: v.x, y: v.y, hidden: false }, { merge: true })
+    .catch(() => toast('Köçürülmədi: ' + v.name, 'error')));
+  toast('Sual-cavaba köçürülür', 'success');
 }
 function yEditItem(id) {
   const it = yList(yEd.cat).find(v => v.id === id);
@@ -7477,7 +7511,7 @@ function yEditor() {
   const p = $('dashboard-panel'), it = yEd.item, title = AZ_CATS[yEd.cat][1];
   if (!it) {
     p.innerHTML = `<div class="card max-w-xl mx-auto space-y-2">${euBtn('←', 'yEd = null; renderDimPanel()')}<b class="block">⚙️ ${title}</b>
-      ${euBtn('➕ Əlavə et', "yEditItem('')", 'green')}
+      ${euBtn('➕ Əlavə et', "yEditItem('')", 'green')} ${euBtn('🔁 Hamısını sual-cavaba köçür', 'ySyncAll()')}
       ${yList(yEd.cat).map(v => `<div class="flex items-center justify-between gap-2"><span class="truncate">${esc(v.name)}</span><span class="shrink-0">${euBtn('✏️', `yEditItem('${v.id}')`)} ${euBtn('🗑', `yDelete('${v.id}')`)}</span></div>`).join('')}</div>`;
     return;
   }
