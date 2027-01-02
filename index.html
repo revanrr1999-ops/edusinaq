@@ -611,7 +611,7 @@ function startNotices() {
     notices = s.docs.map(d => ({ id: d.id, ...d.data() })).filter(n => n.type !== 'newsStyle');
     if (!first) s.docChanges().forEach(c => {
       const n = c.doc.data();
-      if (c.type === 'added' && n.type !== 'newsStyle' && n.teacherId !== me.uid) toast('🔔 ' + n.title);
+      if (c.type === 'added' && n.type !== 'newsStyle' && n.teacherId !== me.uid) noticeAlert(n);
     });
     first = false;
     if ($('notice-panel')) { renderNotices(); markSeen(); }
@@ -627,6 +627,26 @@ function startNotices() {
     renderNews();
   }, () => {});
   noticeListener = () => { stopNotices(); stopNews(); stopStyle(); news = []; };
+}
+
+// ---------- Yeni bildiriş: səs, titrəmə və yuxarıdan düşən kart ----------
+function noticeAlert(n) {
+  playTap([784, 988, 1175, 1568, 0.01, 1175, 1568]); // qısa zəng melodiyası
+  try { navigator.vibrate?.([120, 60, 120]); } catch {}
+  document.getElementById('notice-pop')?.remove();
+  const box = document.createElement('button');
+  box.type = 'button';
+  box.id = 'notice-pop';
+  box.className = 'fixed left-3 right-3 z-[200] rounded-2xl p-3 text-left text-white shadow-2xl flex items-center gap-3';
+  box.style.cssText = 'top:12px;max-width:480px;margin:auto;background:linear-gradient(135deg,#4f46e5,#db2777)';
+  box.innerHTML = `<span style="font-size:34px;display:inline-block">🔔</span><span><b class="block">${esc(n.title || 'Yeni bildiriş')}</b><span class="text-xs">${esc(String(n.text || '').slice(0, 90))}</span></span>`;
+  box.onclick = () => box.remove();
+  document.body.appendChild(box);
+  if (box.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    box.animate([{ transform: 'translateY(-130%)' }, { transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.9,.3,1.3)' });
+    box.firstElementChild.animate([{ transform: 'rotate(-20deg)' }, { transform: 'rotate(20deg)' }, { transform: 'rotate(0)' }], { duration: 300, iterations: 4 });
+  }
+  setTimeout(() => box.remove(), 6000);
 }
 
 // ---------- Xəbər axını ----------
@@ -1014,6 +1034,8 @@ function stopListeners() {
 
 // Admin hamısını, qalanlar təsdiqlənəni (müəllim həm də öz yazılarını) oxuyur.
 function listenContent(col, onList) {
+  const show = onList;
+  onList = list => show(list.filter(x => !x.hidden || isAdmin || x.teacherId === me.uid));
   const ref = db.collection(col), fail = e => toast(friendly(e), 'error');
   const read = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
   if (isAdmin) return ref.orderBy('createdAt', 'desc').onSnapshot(s => {
@@ -1256,6 +1278,7 @@ function renderPanel(keepFocus = false) {
             : `<div class="flex flex-wrap gap-2">
                 ${canManage(x) ? `<button onclick="editExam('${x.id}')" class="btn green">Redaktə et</button>
                 <button onclick="beginExam('${x.id}')" class="btn soft">▶ Yoxla</button>
+                <button onclick="toggleHidden('${x.id}')" class="btn soft">${x.hidden ? '🌍 Paylaş' : '🔒 Gizlət'}</button>
                 <button onclick="showStats('${x.id}')" class="btn soft">📊 Statistika</button>
                 <button onclick="deleteDoc('exams','${x.id}')" class="btn danger">Sil</button>` : `<span class="text-xs text-slate-500">Müəllif: ${esc(x.teacherName || '—')}</span>`}
               </div>`}
@@ -1586,7 +1609,12 @@ function examForm(presetSubject = '') {
         <label class="text-xs font-bold">Son tarix (istəyə bağlı)<input id="exam-new-deadline" type="date" class="input"></label>
       </div>
       ${shareFields('exam-new-share')}
-      ${pubFields('exam-new-publish')}
+      <div class="grid grid-cols-2 gap-3"><label class="text-xs font-bold">Şrift<select id="exam-new-font" class="input"><option value="">Standart</option><option value="Georgia, serif">Kitab (serif)</option><option value="Verdana, sans-serif">Geniş</option><option value="monospace">Rəqəm cədvəli</option></select></label>
+<label class="text-xs font-bold">Yazı ölçüsü<select id="exam-new-size" class="input"><option value="">Normal</option><option value="1.15">Böyük</option><option value="1.3">Çox böyük</option></select></label></div>
+${pubFields('exam-new-publish')}
+<label class="block text-sm font-bold">Görünmə<select id="exam-new-hidden" class="input">
+  <option value="1">🔒 Gizli qalsın (yalnız mən görürəm)</option>
+  <option value="">🌍 Ümumi paylaşılsın</option></select></label>
       <div id="builder" class="space-y-4"></div>
       <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
       <div class="flex flex-wrap gap-2 pt-1">
@@ -1614,7 +1642,9 @@ function makeQuestionField(q = { text: '', options: ['', '', '', '', ''], correc
       <button type="button" onclick="this.closest('.q-builder').remove();renumberQuestions();updateBuilderTotalPoints()" class="text-red-600 text-xs font-bold hover:underline">Sualı sil</button>
     </div>
     <label class="block text-xs font-bold">Sualın tipi<select class="input q-type" onchange="setQType(this.closest('.q-builder'));applyTypePoints(this.closest('.q-builder'))"><option value="choice">Variantlı (5 variant)</option><option value="open">Açıq tipli (yazılı cavab)</option><option value="situation">Situasiya</option></select></label>
-    <textarea required class="input q-text" rows="2" placeholder="Sual mətni"></textarea>
+    ${fmtBar()}
+    <textarea required class="input q-text" rows="4" placeholder="Sual mətni"></textarea>
+    <div class="q-preview text-sm rounded-xl bg-slate-50 p-2" hidden></div>
     <label class="block text-xs font-bold">Sual şəkli (istəyə bağlı)<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" class="input q-file"></label>
     ${q.imagePath ? `<div class="q-current text-xs">Şəkil əlavə olunub. <button type="button" onclick="this.closest('.q-builder').dataset.image='';this.parentElement.remove()" class="text-red-600 font-bold">Şəkli sil</button></div>` : ''}
     <div class="q-variants grid sm:grid-cols-2 gap-2">
@@ -1682,6 +1712,8 @@ function editExam(id) {
         <label class="text-xs font-bold">Son tarix (istəyə bağlı)<input id="exam-edit-deadline" type="date" class="input"></label>
       </div>
       ${shareFields('exam-edit-share', x.code)}
+      <div class="grid grid-cols-2 gap-3"><label class="text-xs font-bold">Şrift<select id="exam-edit-font" class="input"><option value="">Standart</option><option value="Georgia, serif">Kitab (serif)</option><option value="Verdana, sans-serif">Geniş</option><option value="monospace">Rəqəm cədvəli</option></select></label>
+<label class="text-xs font-bold">Yazı ölçüsü<select id="exam-edit-size" class="input"><option value="">Normal</option><option value="1.15">Böyük</option><option value="1.3">Çox böyük</option></select></label></div>
       ${pubFields('exam-edit-publish')}
       <div id="builder" class="space-y-4"></div>
       <div id="builder-total-points" class="text-xs font-bold text-slate-600">Ümumi bal: 0</div>
@@ -1700,6 +1732,8 @@ function editExam(id) {
   $('exam-edit-attempts').value = x.attempts || 0;
   $('exam-edit-deadline').value = x.deadline || '';
   setPub('exam-edit-publish', opensAt(x));
+  $('exam-edit-font').value = x.font || '';
+  $('exam-edit-size').value = x.fontSize || '';
   (x.questions || []).forEach(q => makeQuestionField(q));
   if (!(x.questions || []).length) makeQuestionField();
 }
@@ -1739,6 +1773,8 @@ async function saveExamEdit(e, id) {
     attempts: Number($('exam-edit-attempts').value) || 0,
     deadline: $('exam-edit-deadline').value,
     publishAt: readPub('exam-edit-publish'),
+    font: $('exam-edit-font').value,
+    fontSize: $('exam-edit-size').value,
     code: readShare('exam-edit-share', exams.find(v => v.id === id)?.code),
     questions: qs,
     ...(isAdmin ? {} : { approved: false, rejected: false }),
@@ -1810,7 +1846,10 @@ async function addExam(e) {
     attempts: Number($('exam-new-attempts').value) || 0,
     deadline: $('exam-new-deadline').value,
     publishAt: readPub('exam-new-publish'),
+    font: $('exam-new-font').value,
+    fontSize: $('exam-new-size').value,
     code: readShare('exam-new-share'),
+    hidden: $('exam-new-hidden').value === '1',
     questions: qs,
     approved: isAdmin,
     teacherId: me.uid,
@@ -1825,7 +1864,7 @@ async function addExam(e) {
     await uploadQuestionImages(qs, uploaded);
     await db.collection('exams').add(data);
     if (data.code) sheet('🔑 Sınaq kodu', `<div class="text-center space-y-3"><div class="text-4xl font-black tracking-widest">${data.code}</div><p class="text-sm text-slate-600">Bu kodu şagirdlərə deyin.${isAdmin ? '' : ' Admin təsdiqindən sonra işləyəcək.'}</p></div>`);
-    if (isAdmin && !data.code) addNotice('exam', isScheduled(data) ? 'Sınaq planlaşdırıldı' : 'Yeni sınaq paylaşıldı', `${data.title} — ${data.duration} dəqiqə, ${qs.length} sual${isScheduled(data) ? ', açılacaq: ' + openDate(data.publishAt) : ''}`).catch(e => toast(friendly(e), 'error'));
+    if (isAdmin && !data.code && !data.hidden) addNotice('exam', isScheduled(data) ? 'Sınaq planlaşdırıldı' : 'Yeni sınaq paylaşıldı', `${data.title} — ${data.duration} dəqiqə, ${qs.length} sual${isScheduled(data) ? ', açılacaq: ' + openDate(data.publishAt) : ''}`).catch(e => toast(friendly(e), 'error'));
     form.reset();
     const builder = form.querySelector('#builder');
     if (builder) builder.innerHTML = '';
@@ -1901,7 +1940,20 @@ function startButton(x, cls, label, attrs) {
   if (!isScheduled(x)) return `<button type="button" ${attrs} class="btn green ${cls}">${label}</button>`;
   return `<button type="button" ${attrs} class="btn soft tabular-nums opacity-70 ${cls}" disabled data-open="${opensAt(x)}" data-label="${label}">⏳ ${timeLeft(opensAt(x))}</button>`;
 }
+async function toggleHidden(id) {
+  const x = exams.find(v => v.id === id);
+  if (!x) return;
+  const hide = !x.hidden;
+  const ok = await askConfirm(hide ? 'Şagirdlər bu sınağı görməyəcək.' : 'Sınaq şagirdlərə görünəcək.', { title: hide ? 'Sınaq gizlədilsin?' : 'Sınaq paylaşılsın?', okText: hide ? 'Gizlət' : 'Paylaş' });
+  if (!ok) return;
+  try {
+    await db.collection('exams').doc(id).update({ hidden: hide });
+    if (!hide && isAdmin && !x.code) addNotice('exam', 'Yeni sınaq paylaşıldı', x.title).catch(() => {});
+    toast(hide ? 'Sınaq gizlədildi' : x.approved === false ? 'Paylaşıldı, admin təsdiqindən sonra görünəcək' : 'Sınaq paylaşıldı', 'success');
+  } catch (e) { toast(friendly(e), 'error'); }
+}
 function openBadge(x) {
+  if (x.hidden) return '<p class="text-xs font-bold text-rose-700 mt-1">🔒 Gizli: şagirdlər görmür</p>';
   if (!isScheduled(x)) return '';
   return `<p class="text-xs font-bold text-indigo-700 mt-1 tabular-nums">Paylaşılacaq: ${openDate(opensAt(x))} · <span data-open="${opensAt(x)}">⏳ ${timeLeft(opensAt(x))}</span></p>`;
 }
@@ -1976,16 +2028,18 @@ function renderQuestion() {
       <span class="text-xs font-bold text-slate-500 uppercase tracking-wide">Sual ${examPos + 1} / ${questions.length}</span>
       <span class="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold">⭐ ${pts} bal</span>
     </div>
-    <h3 class="text-lg font-bold text-slate-900 mb-5 leading-snug">${esc(q.text)}</h3>
+    <h3 class="text-lg font-bold text-slate-900 mb-5 leading-snug">${fmt(q.text)}</h3>
     ${questionImage(q)}
     <div class="space-y-3">
       ${q.type === 'open' ? `<input class="input" placeholder="Cavabınızı yazın" value="${esc(examAnswers[examPos] ?? '')}" oninput="typeOpenAnswer(this)">` : ''}
       ${q.options.map((o, i) => `
         <button onclick="chooseAnswer(${i})" class="w-full text-left p-4 rounded-xl border-2 transition ${examAnswers[examPos] === i ? 'border-quizYellow bg-yellow-50 font-semibold' : 'border-slate-200 hover:bg-slate-50'}">
-          <b class="mr-2 text-slate-700">${'ABCDE'[i]}.</b>${esc(o)}
+          <b class="mr-2 text-slate-700">${'ABCDE'[i]}.</b>${fmt(o)}
         </button>`).join('')}
     </div>`;
 
+  $('exam-question').style.fontFamily = examDoc.font || '';
+  $('exam-question').style.zoom = examDoc.fontSize || '';
   loadImages($('exam-question'));
 
   $('exam-nav').innerHTML = questions.map((_, i) => `
@@ -2142,14 +2196,14 @@ function reviewResult(resultId) {
     return `
     <div class="p-4 rounded-2xl border ${isCorrect ? 'border-green-200 bg-green-50/50' : 'border-red-200 bg-red-50/40'} text-left space-y-1.5">
       <div class="flex items-start justify-between gap-2">
-        <div class="font-bold text-sm text-slate-900">${i + 1}. ${esc(q.text)}</div>
+        <div class="font-bold text-sm text-slate-900">${i + 1}. ${fmt(q.text)}</div>
         <span class="shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full ${isCorrect ? 'bg-green-200 text-green-900' : 'bg-red-200 text-red-900'}">${isCorrect ? `+${pts}` : '0'} / ${pts} bal</span>
       </div>
       ${questionImage(q)}
       <div class="text-xs font-semibold ${isCorrect ? 'text-green-700' : 'text-red-600'}">
-        Sizin cavab: ${isEmpty ? 'Boş buraxılıb' : q.type === 'open' ? esc(userAns) : `${'ABCDE'[userAns]}) ${esc(q.options[userAns])}`}
+        Sizin cavab: ${isEmpty ? 'Boş buraxılıb' : q.type === 'open' ? esc(userAns) : `${'ABCDE'[userAns]}) ${fmt(q.options[userAns])}`}
       </div>
-      ${!isCorrect ? `<div class="text-xs font-semibold text-green-700">Düzgün cavab: ${q.type === 'open' ? esc(q.answer) : `${'ABCDE'[correctAns]}) ${esc(q.options[correctAns])}`}</div>` : ''}
+      ${!isCorrect ? `<div class="text-xs font-semibold text-green-700">Düzgün cavab: ${q.type === 'open' ? fmt(q.answer) : `${'ABCDE'[correctAns]}) ${fmt(q.options[correctAns])}`}</div>` : ''}
       ${!isCorrect ? aiButton(ex.id, i, userAns, q) : ''}
     </div>`;
   }).join('');
@@ -2855,8 +2909,8 @@ function practiceMistakes() {
   if (!wrong.length) return toast('Təkrar ediləcək səhv sual yoxdur.');
   document.querySelectorAll('.sheet').forEach(x => x.remove());
   sheet('🔁 Səhvləri təkrar işlə', wrong.map((q, n) => `<div class="space-y-2" data-correct="${Number(q.correct)}">
-    <b class="text-sm block">${n + 1}. ${esc(q.text)}</b>${questionImage(q)}
-    ${q.options.map((o, k) => String(o ?? '').trim() ? `<button type="button" data-k="${k}" class="btn soft w-full" onclick="checkPractice(this)">${'ABCDE'[k]}) ${esc(o)}</button>` : '').join('')}
+    <b class="text-sm block">${n + 1}. ${fmt(q.text)}</b>${questionImage(q)}
+    ${q.options.map((o, k) => String(o ?? '').trim() ? `<button type="button" data-k="${k}" class="btn soft w-full" onclick="checkPractice(this)">${'ABCDE'[k]}) ${fmt(o)}</button>` : '').join('')}
     ${q.type === 'open' ? `<input class="input" placeholder="Cavabınızı yazın"><button type="button" class="btn soft w-full" onclick="checkOpen(this)">Yoxla</button>` : ''}
     <div class="text-sm font-bold"></div></div>`).join(''));
   practiceList = wrong;
@@ -3214,10 +3268,10 @@ function startDaily() {
 function showDaily() {
   const box = $('daily-box'), { q } = daily.list[daily.pos];
   box.innerHTML = `<p class="text-xs font-bold text-slate-500">${daily.pos + 1} / ${daily.list.length}</p>
-    <b class="block">${esc(q.text)}</b>${questionImage(q)}
+    <b class="block">${fmt(q.text)}</b>${questionImage(q)}
     ${q.type === 'open'
       ? `<input id="daily-input" class="input" placeholder="Cavabınızı yazın"><button type="button" class="btn soft w-full daily-opt" onclick="answerDaily($('daily-input').value)">Yoxla</button>`
-      : q.options.map((o, k) => `<button type="button" class="btn soft w-full daily-opt" onclick="answerDaily(${k})">${'ABCDE'[k]}) ${esc(o)}</button>`).join('')}
+      : q.options.map((o, k) => `<button type="button" class="btn soft w-full daily-opt" onclick="answerDaily(${k})">${'ABCDE'[k]}) ${fmt(o)}</button>`).join('')}
     <div id="daily-feedback" class="space-y-2"></div>`;
   loadImages(box);
 }
@@ -3398,12 +3452,12 @@ function renderDuelQ() {
   const box = $('duel-box');
   box.innerHTML = `
     <div class="text-xs font-bold text-blue-700">${esc(q.subject)}</div>
-    <b class="block text-base leading-snug">${esc(q.text)}</b>
+    <b class="block text-base leading-snug">${fmt(q.text)}</b>
     ${questionImage(q)}
     <div class="space-y-2 pt-1">
       ${map.map((origIdx, k) => `
         <button type="button" class="btn soft w-full !justify-start !text-left duel-opt" onclick="answerDuel(this, ${k})">
-          <b class="mr-1">${'ABCDE'[k]})</b> ${esc(q.options[origIdx])}
+          <b class="mr-1">${'ABCDE'[k]})</b> ${fmt(q.options[origIdx])}
         </button>`).join('')}
     </div>`;
   loadImages(box);
@@ -3504,7 +3558,7 @@ function renderBlitzQ() {
   $('blitz-time').textContent = `${blitz.time}s`;
   $('blitz-box').innerHTML = `
     <div class="text-xs font-bold text-blue-700">${esc(q.subject)}</div>
-    <div class="font-bold text-base leading-snug">${esc(q.text)}</div>
+    <div class="font-bold text-base leading-snug">${fmt(q.text)}</div>
     <div class="rounded-2xl bg-slate-100 border border-slate-200 p-4 text-center font-extrabold text-slate-800">
       Cavab: ${esc(shownText)}
     </div>`;
@@ -3604,11 +3658,11 @@ function renderGameQuestionsList() {
   box.innerHTML = gameQuestions.map((q, i) => `
     <div class="rounded-2xl border border-slate-200 p-3 text-sm space-y-1.5">
       <div class="flex items-start justify-between gap-2">
-        <div class="font-bold">${i + 1}. ${esc(q.text)}</div>
+        <div class="font-bold">${i + 1}. ${fmt(q.text)}</div>
         <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">${esc(q.subject || 'Ümumi')}</span>
       </div>
       <div class="text-xs text-slate-600">
-        ${(q.options || []).map((o, k) => `<span class="${k === Number(q.correct) ? 'font-bold text-green-700' : ''}">${'ABCD'[k]}) ${esc(o)}</span>`).join(' • ')}
+        ${(q.options || []).map((o, k) => `<span class="${k === Number(q.correct) ? 'font-bold text-green-700' : ''}">${'ABCD'[k]}) ${fmt(o)}</span>`).join(' • ')}
       </div>
       <div class="flex gap-2 pt-1">
         <button type="button" onclick="editGameQ('${esc(q.id)}')" class="btn soft !py-1 !px-3 text-xs">✏️ Redaktə</button>
@@ -3751,12 +3805,12 @@ function renderTwoPlayerQ() {
       Növbə: ${esc(tp.names[turn])} • Sual ${tp.pos + 1}/${tp.list.length}
     </div>
     <div class="text-xs font-bold text-blue-700">${esc(q.subject)}</div>
-    <b class="block text-base leading-snug">${esc(q.text)}</b>
+    <b class="block text-base leading-snug">${fmt(q.text)}</b>
     ${questionImage(q)}
     <div class="space-y-2">
       ${map.map((origIdx, k) => `
         <button type="button" class="btn soft w-full !justify-start !text-left tp-opt" onclick="answerTwoPlayer(this, ${k})">
-          <b class="mr-1">${'ABCDE'[k]})</b> ${esc(q.options[origIdx])}
+          <b class="mr-1">${'ABCDE'[k]})</b> ${fmt(q.options[origIdx])}
         </button>`).join('')}
     </div>`;
   loadImages(box);
@@ -4891,10 +4945,10 @@ function startRedo(subject = '') {
 function showRedo() {
   const box = $('redo-box'), { q, title } = redo.list[redo.pos];
   box.innerHTML = `<p class="text-xs font-bold text-slate-500">${redo.pos + 1} / ${redo.list.length} · ${esc(title)}</p>
-    <b class="block">${esc(q.text)}</b>${questionImage(q)}
+    <b class="block">${fmt(q.text)}</b>${questionImage(q)}
     ${q.type === 'open'
       ? `<input id="redo-input" class="input" placeholder="Cavabınızı yazın"><button type="button" class="btn soft w-full redo-opt" onclick="answerRedo($('redo-input').value)">Yoxla</button>`
-      : q.options.map((o, k) => `<button type="button" class="btn soft w-full redo-opt" onclick="answerRedo(${k})">${'ABCDE'[k]}) ${esc(o)}</button>`).join('')}
+      : q.options.map((o, k) => `<button type="button" class="btn soft w-full redo-opt" onclick="answerRedo(${k})">${'ABCDE'[k]}) ${fmt(o)}</button>`).join('')}
     <div id="redo-feedback" class="space-y-2"></div>`;
   loadImages(box);
 }
@@ -5377,6 +5431,7 @@ function renderSubjectExamsPage() {
                 ${canManage(x)
                   ? `<button type="button" onclick="editExam('${esc(x.id)}')" class="btn green !py-1.5 !px-3 text-xs">Redaktə</button>
                      <button type="button" onclick="beginExam('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">▶ Yoxla</button>
+                     <button type="button" onclick="toggleHidden('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">${x.hidden ? '🌍 Paylaş' : '🔒 Gizlət'}</button>
                      <button type="button" onclick="showStats('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">📊</button>
                      <button type="button" onclick="printExam('${esc(x.id)}')" class="btn soft !py-1.5 !px-3 text-xs">🖨 Çap</button>
                      <button type="button" onclick="deleteDoc('exams','${esc(x.id)}')" class="btn danger !py-1.5 !px-3 text-xs">Sil</button>`
@@ -6025,8 +6080,8 @@ function isleStats() {
 function isleAsk() {
   isleStats(); isle.busy = false;
   const q = isle.list[isle.pos];
-  $('isle-q').innerHTML = `<p class="text-xs font-bold text-slate-500">${isle.pos + 1} / ${isle.list.length}-ci ada</p><b class="block">${esc(q.text)}</b>
-    ${shuffled(q.options.map((o, k) => [o, k])).map(([o, k]) => `<button type="button" class="btn soft w-full" onclick="isleAnswer(${k})">${esc(o)}</button>`).join('')}`;
+  $('isle-q').innerHTML = `<p class="text-xs font-bold text-slate-500">${isle.pos + 1} / ${isle.list.length}-ci ada</p><b class="block">${fmt(q.text)}</b>
+    ${shuffled(q.options.map((o, k) => [o, k])).map(([o, k]) => `<button type="button" class="btn soft w-full" onclick="isleAnswer(${k})">${fmt(o)}</button>`).join('')}`;
 }
 function isleAnswer(k) {
   if (!isle || isle.busy) return;
@@ -6046,7 +6101,7 @@ function isleAnswer(k) {
     hero.animate?.([{ transform: 'translate(0,0)' }, { transform: 'translate(55px,-40px)' }, { transform: 'translate(70px,60px) rotate(100deg)' }, { transform: 'translate(0,0)' }], { duration: 1100 });
     isle.list.push(isle.list.splice(isle.pos, 1)[0]); // sual sonra yenidən gəlir
     isleStats();
-    $('isle-q').innerHTML = `<p class="font-black text-red-600">Şapp! 💦 Suya düşdün.</p><p class="text-sm">Düzgün cavab: <b>${esc(q.options[q.correct])}</b></p><button type="button" class="btn green w-full" onclick="isleNext()">Davam et →</button>`;
+    $('isle-q').innerHTML = `<p class="font-black text-red-600">Şapp! 💦 Suya düşdün.</p><p class="text-sm">Düzgün cavab: <b>${fmt(q.options[q.correct])}</b></p><button type="button" class="btn green w-full" onclick="isleNext()">Davam et →</button>`;
   }
 }
 function isleNext() {
@@ -6170,8 +6225,8 @@ function renderChallengeQ() {
   if (!box) return;
   const order = shuffled(q.options.map((_, i) => i).filter(i => String(q.options[i] || '').trim()));
   box.innerHTML = `<p class="text-xs font-bold text-slate-500">${challenge.pos + 1} / ${challenge.list.length} · ${esc(subject)}</p>
-    <b class="block">${esc(q.text)}</b>${questionImage(q)}
-    ${order.map((i, k) => `<button type="button" data-i="${i}" class="btn soft w-full ch-opt" onclick="answerChallenge(this)">${'ABCDE'[k]}) ${esc(q.options[i])}</button>`).join('')}`;
+    <b class="block">${fmt(q.text)}</b>${questionImage(q)}
+    ${order.map((i, k) => `<button type="button" data-i="${i}" class="btn soft w-full ch-opt" onclick="answerChallenge(this)">${'ABCDE'[k]}) ${fmt(q.options[i])}</button>`).join('')}`;
   loadImages(box);
 }
 
@@ -6285,8 +6340,8 @@ function startQuiz(id) {
   const l = lessons.find(x => x.id === id);
   if (!l?.quiz?.length) return;
   if (lessonLocked(l)) return lockedToast(l);
-  sheet('📝 ' + esc(l.title), l.quiz.map((q, n) => `<fieldset class="space-y-1"><b class="text-sm block">${n + 1}. ${esc(q.text)}</b>
-    ${shuffled(q.options.map((_, k) => k)).map(k => `<label class="flex gap-2 rounded-xl border border-slate-200 p-3 text-sm"><input type="radio" name="quiz-${n}" value="${k}">${esc(q.options[k])}</label>`).join('')}
+  sheet('📝 ' + esc(l.title), l.quiz.map((q, n) => `<fieldset class="space-y-1"><b class="text-sm block">${n + 1}. ${fmt(q.text)}</b>
+    ${shuffled(q.options.map((_, k) => k)).map(k => `<label class="flex gap-2 rounded-xl border border-slate-200 p-3 text-sm"><input type="radio" name="quiz-${n}" value="${k}">${fmt(q.options[k])}</label>`).join('')}
     <div class="quiz-mark text-sm font-bold"></div></fieldset>`).join('') + '<button type="button" id="quiz-check" class="btn green w-full">Yoxla</button><div id="quiz-result" class="text-center font-extrabold"></div>');
   const sheetEl = [...document.querySelectorAll('.sheet')].pop();
   $('quiz-check').onclick = () => {
@@ -6522,11 +6577,11 @@ async function printExam(id) {
     </div>
     <h1 class="text-xl font-black text-center">${esc(x.title)}</h1>
     <p class="text-sm mb-4">${esc(x.subject || '')} · ${esc(x.grade || '')}<br>Ad, soyad: ______________________  Sinif: ______</p>
-    ${(x.questions || []).map((q, i) => `<div class="pq"><b>${i + 1}. ${esc(q.text)}</b>${questionImage(q)}
+    ${(x.questions || []).map((q, i) => `<div class="pq"><b>${i + 1}. ${fmt(q.text)}</b>${questionImage(q)}
       ${q.type === 'open' ? '<p style="margin-top:14px">Cavab: ________________________________</p>'
-        : (q.options || []).map((o, k) => String(o).trim() ? `<div>${'ABCDE'[k]}) ${esc(o)}</div>` : '').join('')}</div>`).join('')}
+        : (q.options || []).map((o, k) => String(o).trim() ? `<div>${'ABCDE'[k]}) ${fmt(o)}</div>` : '').join('')}</div>`).join('')}
     <div id="print-key" hidden><h2 class="font-black">Cavab açarı</h2>
-      ${(x.questions || []).map((q, i) => `<div>${i + 1}. ${q.type === 'open' ? esc(q.answer) : 'ABCDE'[q.correct]}</div>`).join('')}</div>
+      ${(x.questions || []).map((q, i) => `<div>${i + 1}. ${q.type === 'open' ? fmt(q.answer) : 'ABCDE'[q.correct]}</div>`).join('')}</div>
   </div>`);
   const view = $('print-view');
   loadImages(view);
@@ -6673,9 +6728,9 @@ function openReview() {
     const attr = `data-id="${esc(x.id)}" data-col="${col}"`;
     const body = col === 'lessons'
       ? `${lessonBody(x)}${x.filePath ? `<button type="button" data-path="${esc(x.filePath)}" onclick="openFile(this.dataset.path)" class="btn soft text-xs">📎 Fayl</button>` : ''}
-         ${(x.quiz || []).map((q, i) => `<div class="text-sm mt-2"><b>Mini test ${i + 1}. ${esc(q.text)}</b><br>${q.options.map((o, k) => (k === q.correct ? '✅ ' : '• ') + esc(o)).join('<br>')}</div>`).join('')}`
-      : (x.questions || []).map((q, i) => `<div class="text-sm mt-2"><b>${i + 1}. ${esc(q.text)}</b>${questionImage(q)}<br>
-          ${q.type === 'open' ? 'Cavab: ' + esc(q.answer) : (q.options || []).map((o, k) => (k === Number(q.correct) ? '✅ ' : '• ') + esc(o)).join('<br>')}</div>`).join('');
+         ${(x.quiz || []).map((q, i) => `<div class="text-sm mt-2"><b>Mini test ${i + 1}. ${fmt(q.text)}</b><br>${q.options.map((o, k) => (k === q.correct ? '✅ ' : '• ') + fmt(o)).join('<br>')}</div>`).join('')}`
+      : (x.questions || []).map((q, i) => `<div class="text-sm mt-2"><b>${i + 1}. ${fmt(q.text)}</b>${questionImage(q)}<br>
+          ${q.type === 'open' ? 'Cavab: ' + fmt(q.answer) : (q.options || []).map((o, k) => (k === Number(q.correct) ? '✅ ' : '• ') + fmt(o)).join('<br>')}</div>`).join('');
     return `<div class="rounded-2xl border border-slate-200 p-3 space-y-2">
       <b class="block">${col === 'exams' ? '📝' : '📘'} ${esc(x.title)}</b>
       <span class="text-xs text-slate-500">${esc(x.teacherName || '')} · ${esc(x.subject || '')} · ${esc(x.grade || '')}</span>
@@ -7064,9 +7119,9 @@ function openWheelQuestion(i) {
   const q = wheel.list[i];
   document.querySelectorAll('.sheet').forEach(x => x.remove());
   sheet(`Sual ${i + 1}`, `
-    <p class="font-bold">${esc(q.text)}</p>
+    <p class="font-bold">${fmt(q.text)}</p>
     <div id="wh-img">${questionImage(q)}</div>
-    <div class="space-y-2">${q.options.map((o, k) => String(o).trim() ? `<button type="button" class="btn soft w-full wh-opt" data-k="${k}" onclick="answerWheel(${i}, ${k})">${esc(o)}</button>` : '').join('')}</div>
+    <div class="space-y-2">${q.options.map((o, k) => String(o).trim() ? `<button type="button" class="btn soft w-full wh-opt" data-k="${k}" onclick="answerWheel(${i}, ${k})">${fmt(o)}</button>` : '').join('')}</div>
     <div id="wh-after"></div>
   `);
   loadImages($('wh-img'));
@@ -8234,6 +8289,36 @@ function openWheel() {
   };
   draw();
 }
+</script>
+<script>
+// ---------- Sual mətninin formatlanması: [b] [i] [u] [sup] [sub] [mark] ----------
+function fmt(text) {
+  const html = esc(text).replace(/\[(b|i|u|sup|sub|mark)\]([\s\S]*?)\[\/\1\]/g, '<$1>$2</$1>');
+  return `<span style="white-space:pre-wrap">${html}</span>`;
+}
+function fmtBar() {
+  const btn = (label, data) => `<button type="button" class="btn soft !py-1 !px-2 text-sm" ${data} onmousedown="event.preventDefault()" onclick="fmtApply(this)">${label}</button>`;
+  return `<div class="flex flex-wrap gap-1">${[['<b>Q</b>', 'b'], ['<i>M</i>', 'i'], ['<u>A</u>', 'u'], ['x²', 'sup'], ['x₂', 'sub'], ['🖍', 'mark']].map(([l, t]) => btn(l, `data-tag="${t}"`)).join('')}${['°', '√', 'π', '×', '÷', '≤', '≥', '→', '№', 'Ⅰ', 'Ⅱ', 'Ⅲ'].map(c => btn(c, `data-char="${c}"`)).join('')}</div>`;
+}
+let fmtField = null;
+document.addEventListener('focusin', e => { if (e.target.matches('.q-text, .q-opt')) fmtField = e.target; });
+function fmtApply(btn) {
+  const card = btn.closest('.q-builder');
+  const f = fmtField && card.contains(fmtField) ? fmtField : card.querySelector('.q-text');
+  const a = f.selectionStart, b = f.selectionEnd, { tag, char } = btn.dataset;
+  if (tag && a === b) return toast('Əvvəlcə mətnin bir hissəsini seçin.', 'error');
+  f.setRangeText(tag ? `[${tag}]${f.value.slice(a, b)}[/${tag}]` : char, a, b, 'end');
+  f.focus();
+  f.dispatchEvent(new Event('input', { bubbles: true }));
+}
+document.addEventListener('input', e => {
+  if (!e.target.matches('.q-text, .q-opt')) return;
+  const card = e.target.closest('.q-builder'), view = card?.querySelector('.q-preview');
+  if (!view) return;
+  view.hidden = false;
+  view.innerHTML = '<b>Görünüş:</b><br>' + fmt(card.querySelector('.q-text').value) +
+    [...card.querySelectorAll('.q-opt')].filter(o => o.value).map(o => `<div>• ${fmt(o.value)}</div>`).join('');
+});
 </script>
 </body>
 </html>
