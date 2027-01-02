@@ -269,6 +269,17 @@ tailwind.config = {
 
   <main class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
     <nav id="dashboard-tabs"></nav>
+    <style>
+    .ch-btn{position:relative;overflow:hidden;background:linear-gradient(110deg,#fbbf24,#fde68a,#f59e0b,#fbbf24);background-size:300% 100%;animation:chGlow 4s linear infinite,chPulse 2s ease-in-out infinite}
+    .ch-btn::after{content:"";position:absolute;top:0;bottom:0;width:40px;left:-60px;background:#fff9;transform:skewX(-20deg);animation:chShine 3s ease-in-out infinite}
+    .ch-crown{display:inline-block;animation:chWiggle 1.6s ease-in-out infinite}
+    @keyframes chGlow{to{background-position:-300% 0}}
+    @keyframes chPulse{50%{transform:scale(1.03);box-shadow:0 0 22px #f59e0b}}
+    @keyframes chShine{60%,100%{left:110%}}
+    @keyframes chWiggle{25%{transform:rotate(-14deg) translateY(-3px)}75%{transform:rotate(14deg)}}
+    @media (prefers-reduced-motion:reduce){.ch-btn,.ch-btn::after,.ch-crown{animation:none}}
+    </style>
+    <button type="button" onclick="openChampions()" class="ch-btn w-full mb-3 rounded-2xl py-3 font-extrabold text-amber-900 shadow-sm"><span class="ch-crown">👑</span> Çempionlar — həftənin, ayın, ilin qalibləri</button>
     <div id="dashboard-panel" class="fade-in"></div>
   </main>
 
@@ -7916,6 +7927,85 @@ function toggleMenu(open) {
     if (!profile) log.textContent = '';
   }, 700);
 })();
+</script>
+<script>
+// ---------- Çempionlar: hər bitmiş günün 1-cisi sayılır ----------
+async function championDays(year) {
+  const key = 'champ_' + year, today = Math.min(weekStart(), new Date(year + 1, 0, 1).getTime());
+  let c = { until: new Date(year, 0, 1).getTime(), days: [] };
+  try { c = JSON.parse(localStorage.getItem(key)) || c; } catch {}
+  if (c.until < today) {
+    const snap = await db.collection('game_scores').where('createdAt', '>=', new Date(c.until)).where('createdAt', '<', new Date(today)).get();
+    const byDay = {};
+    snap.docs.map(d => d.data()).forEach(g => {
+      if (!g.studentId) return;
+      const day = new Date(getDocTimeMs(g)).setHours(0, 0, 0, 0);
+      const u = (byDay[day] ||= {})[g.studentId] ||= { id: g.studentId, name: g.studentName || 'Şagird', grade: g.studentGrade || '', pts: 0 };
+      u.pts += Number(g.score) || 0;
+    });
+    Object.entries(byDay).forEach(([d, users]) => c.days.push({ d: +d, ...Object.values(users).sort((a, b) => b.pts - a.pts)[0] }));
+    c.until = today;
+    try { localStorage.setItem(key, JSON.stringify(c)); } catch {}
+  }
+  return c.days;
+}
+function championTable(days) {
+  const by = {};
+  days.forEach(w => { const u = by[w.id] ||= { ...w, wins: 0, total: 0 }; u.wins++; u.total += w.pts; });
+  return Object.values(by).sort((a, b) => b.wins - a.wins || b.total - a.total);
+}
+const CH_MONTHS = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'İyun', 'İyul', 'Avqust', 'Sentyabr', 'Oktyabr', 'Noyabr', 'Dekabr'];
+const chLeft = date => Math.max(1, Math.ceil((date - Date.now()) / 86400000));
+// winner yoxdursa kart kilidli görünür
+function championCard(icon, title, winner, sub, colors) {
+  return `<div class="ch-card" style="background:linear-gradient(135deg,${colors})">
+    <div class="ch-icon">${winner ? '👑' : icon}</div>
+    <div class="text-xs font-extrabold uppercase tracking-widest opacity-80">${title}</div>
+    <div class="text-2xl font-black mt-1">${winner ? esc(winner.name) : '🔒 ? ? ?'}</div>
+    <div class="ch-pill">${sub}</div></div>`;
+}
+async function openChampions() {
+  document.getElementById('champ-modal')?.remove();
+  const m = document.createElement('div');
+  m.id = 'champ-modal';
+  m.className = 'fixed inset-0 z-50 overflow-y-auto p-4';
+  m.style.background = 'radial-gradient(circle at top,#4c1d95,#0f172a 70%)';
+  m.innerHTML = `<style>
+    .ch-card{border-radius:24px;padding:20px;text-align:center;color:#fff;border:2px solid #fde68a;box-shadow:0 10px 30px #0008}
+    .ch-icon{font-size:56px;animation:chFloat 2.4s ease-in-out infinite}
+    .ch-pill{display:inline-block;margin-top:8px;padding:4px 14px;border-radius:99px;background:#0004;font-size:12px;font-weight:700}
+    @keyframes chFloat{50%{transform:translateY(-8px) rotate(4deg)}}
+    @media (prefers-reduced-motion:reduce){.ch-icon{animation:none}}
+    </style><div class="max-w-xl mx-auto space-y-4"><button type="button" class="btn soft" onclick="document.getElementById('champ-modal').remove()">← Geri</button>
+    <h3 class="text-3xl font-black text-center" style="color:#fde68a">✨ Çempionlar Zalı ✨</h3><div id="champ-body" class="space-y-4 text-center text-white">Yüklənir…</div></div>`;
+  document.body.appendChild(m);
+  const body = m.querySelector('#champ-body');
+  try {
+    const now = new Date(), y = now.getFullYear(), mo = now.getMonth();
+    const yDay = new Date(weekStart()); yDay.setDate(yDay.getDate() - 1);
+    const prev = new Date(y, mo - 1, 1);
+    const load = async year => year >= 2027 ? championDays(year) : [];
+    // həftə bazar ertəsindən bazara qədərdir
+    const monday = new Date(weekStart()); monday.setDate(monday.getDate() - (monday.getDay() + 6) % 7);
+    const prevMon = new Date(monday); prevMon.setDate(prevMon.getDate() - 7);
+    const nextMon = new Date(monday); nextMon.setDate(nextMon.getDate() + 7);
+    const weekDays = [];
+    for (const yr of new Set([prevMon.getFullYear(), new Date(monday - 1).getFullYear()])) weekDays.push(...await load(yr));
+    const week = championTable(weekDays.filter(w => w.d >= prevMon && w.d < monday))[0];
+    const last = (await load(yDay.getFullYear())).find(w => w.d === yDay.getTime());
+    const month = championTable((await load(prev.getFullYear())).filter(w => new Date(w.d).getMonth() === prev.getMonth()))[0];
+    const year = championTable(await load(y - 1))[0];
+    body.innerHTML =
+      championCard('⭐', 'Dünənin qalibi', last, last ? `${last.pts} bal` : 'Dünən qalib olmayıb', '#b45309,#f59e0b') +
+      championCard('🔥', 'Həftənin çempionu', week,
+        week ? `${week.wins} dəfə 1-ci olub` : `⏳ ${chLeft(nextMon)} gün sonra açıqlanacaq`, '#b91c1c,#ea580c') +
+      championCard('🏆', month ? `${CH_MONTHS[prev.getMonth()]} ayının çempionu` : `${CH_MONTHS[mo]} ayının çempionu`, month,
+        month ? `${month.wins} dəfə 1-ci olub` : `⏳ ${chLeft(new Date(y, mo + 1, 1))} gün sonra açıqlanacaq`, '#6d28d9,#db2777') +
+      championCard('💎', `${year ? y - 1 : y}-ci ilin çempionu`, year,
+        year ? `${year.wins} dəfə 1-ci olub` : `⏳ ${chLeft(new Date(y + 1, 0, 1))} gün sonra açıqlanacaq`, '#0f766e,#2563eb') +
+      '<p class="text-sm font-bold" style="color:#fde68a">Hər gün 1-ci ol, tacı sən qazan! 🚀</p>';
+  } catch (e) { console.warn(e); body.textContent = 'Çempionlar yüklənmədi. İnterneti yoxlayıb yenidən açın.'; }
+}
 </script>
 </body>
 </html>
